@@ -1,0 +1,14 @@
+{
+  "name": "nara-rescue-assets",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node tools/serve.mjs",
+    "validate": "node tools/validate-assets.mjs",
+    "test": "node --test src/scenario.test.mjs",
+    "quest": "node tools/quest.mjs"
+  },
+  "devDependencies": {
+    "gltf-validator": "2.0.0-dev.3.10"
+  }
+}

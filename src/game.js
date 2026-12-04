@@ -1,0 +1,560 @@
+import {PowderJet} from './powder-jet.js';
+import {WorldWalk} from './world-walk.js';
+import {openDoorways} from './doorways.js';
+import {EXITS,evacuationRoute,reachedExit,exitsByDistance} from './building-map.mjs';
+import {LEVELS,createState as createEvacuationState,planScenario,activeFires,knownFires,applyFireDamage,updateProgress as advanceEvacuation} from './scenario-core.mjs';
+import {FloorGuide} from './floor-guide.js';
+import {Incident,plumes,weatherBuilding,trainingFlameMaterial,animateTrainingFlame} from './fire-incident.js';
+import {IncidentAudio} from './incident-audio.js';
+import {controllerStep,thumbstick} from './controller-walk.mjs';
+import {levels,floorNumber} from './floor-navigation.mjs';
+import {scannedSurface, mapSurface, setDaylight, softSprite} from './scene-surfaces.js';
+import {SPAWN,FURNITURE,APAR,FIRE,APAR_CAPACITY,distance,createState,updateProgress,sprayExtinguisher} from './apar-drill.mjs';
+import {upperStart} from './apar-navigation.mjs';
+const T=AFRAME.THREE;
+const $=id=>document.getElementById(id);
+const timeLabel=t=>`${String(Math.floor(t/60)).padStart(2,'0')}:${String(Math.floor(t%60)).padStart(2,'0')}`;
+// Floors 2 and 3 of the source model close the courtyard side of the corridor
+// with a 2 m wall (slab top 1.17 → 3.17 in GLB space), which hides the courtyard.
+// Lower only its top edge to 1 m, matching the model's other parapets. The
+// reference GLB stays untouched; walking collision still hits it at knee height.
+const PARAPET_TOP=3.17,PARAPET_LOWERED=2.17;
+function lowerCourtyardParapets(root){
+  if(!root)return;
+  root.updateWorldMatrix(true,true);
+  const toRoot=new T.Matrix4(),fromRoot=new T.Matrix4(),v=new T.Vector3();
+  root.traverse(node=>{
+    if(!['Lantai_2','Lantai_3'].includes(node.userData.source_object))return;
+    node.traverse(mesh=>{
+      if(!mesh.isMesh)return;
+      toRoot.copy(root.matrixWorld).invert().multiply(mesh.matrixWorld);fromRoot.copy(toRoot).invert();
+      const pos=mesh.geometry.attributes.position;let changed=false;
+      for(let i=0;i<pos.count;i++){
+        v.fromBufferAttribute(pos,i).applyMatrix4(toRoot);
+        if(Math.abs(v.y-PARAPET_TOP)>.03||v.x<-19.6||Math.abs(v.z)>27)continue;
+        v.y=PARAPET_LOWERED;v.applyMatrix4(fromRoot);pos.setXYZ(i,v.x,v.y,v.z);changed=true;
+      }
+      if(changed){pos.needsUpdate=true;mesh.geometry.computeBoundingBox();mesh.geometry.computeBoundingSphere();}
+    });
+  });
+}
+AFRAME.registerComponent('rescue-game',{
+  init(){
+    this.state=createState();this.keys=new Set();this.loaded=false;this.doorAngle=0;this.effectTime=0;this.sprayHeld=false;this.sprayTime=0;this.gentle=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.rig=$('rig');this.eyes=$('eyes');this.environment=$('environment');
+    this.aparWorld=$('apar-model');this.aparHitbox=$('apar-hitbox');this.heldDesktop=$('apar-held-desktop');
+    this.heldDesktop.addEventListener('model-loaded',()=>this.prepareHeldApar());
+    if(this.heldDesktop.getObject3D('mesh'))this.prepareHeldApar();
+    this.smoke=[];this.flames=[];this.currentHint='Saya Nara, pemandu virtual untuk latihan ini. Tekan Mulai untuk berlatih.';
+    this.heading=new T.Vector3();this.floorModels=[this.environment,$('floor-2'),$('floor-3')];
+    this.exterior=$('campus-exterior');
+    for(const entity of [...this.floorModels,this.exterior]){
+      entity.addEventListener('model-loaded',()=>this.onModel());
+      entity.addEventListener('model-error',()=>{$('load-error').textContent='Gagal memuat '+entity.getAttribute('gltf-model')+'. Muat ulang halaman.';});
+    }
+
+    this.buildRoom();weatherBuilding($('authored').getObject3D('training-room'));this.buildEffects();this.buildSpray();this.buildMarkers();this.buildVRButtons();
+    this.onModel();this.resetStart();this.updateUI();
+    $('start-floor').addEventListener('change',()=>{if(this.state.phase==='ready'){this.resetStart();this.updateUI();}});
+    $('difficulty').addEventListener('change',()=>{if(this.state.phase==='ready'){this.resetStart();this.updateUI();}});
+    document.querySelectorAll('[data-action]').forEach(button=>button.addEventListener('click',()=>this.action(button.dataset.action)));
+    this.keyDown=e=>{if(/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;if(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowLeft','ArrowDown','ArrowRight','Space'].includes(e.code))e.preventDefault();this.keys.add(e.code);if(e.code==='Space')this.setSpraying(true);if(e.repeat)return;const action={KeyE:'interact',KeyH:'help',KeyP:'pause',Escape:'pause'}[e.code];if(action)this.action(action);};
+    this.keyUp=e=>{this.keys.delete(e.code);if(e.code==='Space')this.setSpraying(false);};
+    window.addEventListener('keydown',this.keyDown);window.addEventListener('keyup',this.keyUp);
+    window.addEventListener('blur',()=>{this.keys.clear();this.setSpraying(false);if(this.state.phase==='playing')this.action('pause');});
+    document.addEventListener('visibilitychange',()=>{if(document.hidden&&this.state.phase==='playing'){this.setSpraying(false);this.action('pause');}});
+    this.aparWorld.addEventListener('click',()=>this.pickupApar());this.aparHitbox.addEventListener('click',()=>this.pickupApar());
+    const sprayButton=$('spray-button');
+    sprayButton.addEventListener('pointerdown',e=>{e.preventDefault();sprayButton.setPointerCapture(e.pointerId);this.setSpraying(true);});
+    for(const event of ['pointerup','pointercancel','lostpointercapture'])sprayButton.addEventListener(event,()=>this.setSpraying(false));
+    this.canvasDown=e=>{if(e.button===0&&e.pointerType==='mouse')this.setSpraying(true);};
+    this.pointerUp=()=>this.setSpraying(false);
+    window.addEventListener('pointerup',this.pointerUp);
+    this.el.addEventListener('render-target-loaded',()=>this.bindSprayCanvas());
+    if(this.el.canvas)this.bindSprayCanvas();
+    for(const button of document.querySelectorAll('[data-move]')){
+      const key={forward:'KeyW',back:'KeyS',left:'KeyA',right:'KeyD'}[button.dataset.move];
+      button.addEventListener('pointerdown',e=>{e.preventDefault();button.setPointerCapture(e.pointerId);this.keys.add(key);});
+      for(const event of ['pointerup','pointercancel','lostpointercapture'])button.addEventListener(event,()=>this.keys.delete(key));
+    }
+    $('audio-enabled').addEventListener('change',()=>{this.audioEnabled=$('audio-enabled').checked;this.updateAudio();});
+    $('gentle').checked=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    $('gentle').addEventListener('change',()=>this.gentle=$('gentle').checked);
+    this.el.addEventListener('enter-vr',()=>{document.body.classList.add('vr');$('vr-hud').setAttribute('visible',true);$('right-hand').object3D.add(this.sprayGroup);this.sprayGroup.position.set(0,-.15,-.25);this.updateUI();});
+    this.el.addEventListener('exit-vr',()=>{document.body.classList.remove('vr');$('vr-hud').setAttribute('visible',false);this.setSpraying(false);this.eyes.object3D.add(this.sprayGroup);this.sprayGroup.position.set(.3,-.35,-.8);if(this.state.phase==='playing')this.action('pause');this.updateUI();});
+    for(const id of ['left-hand','right-hand']){
+      $(id).addEventListener('bbuttondown',()=>this.action('pause'));$(id).addEventListener('ybuttondown',()=>this.action('pause'));
+      $(id).addEventListener('abuttondown',()=>this.action('help'));$(id).addEventListener('xbuttondown',()=>this.action('help'));
+    }
+    $('right-hand').addEventListener('triggerdown',()=>this.setSpraying(true));
+    $('right-hand').addEventListener('triggerup',()=>this.setSpraying(false));
+  },
+  onModel(){
+    if(this.loaded||!this.doorPivot||!this.exterior.getObject3D('mesh')||!this.floorModels.every(e=>e.getObject3D('mesh')))return;
+    // The source overview has closed doors. Only the classroom shell is replaced
+    // at runtime with an authored, traversable training interior.
+    this.environment.getObject3D('mesh').traverse(o=>{
+      if(o.userData.source_object==='Plaza_Supeno')o.position.y-=1.2345;
+      if((o.userData.source_object||o.name).replace(/\.\d+$/,'')==='IF_104')o.visible=false;
+      if(o.isMesh)for(const material of Array.isArray(o.material)?o.material:[o.material]){material.roughness=.85;material.metalness=0;}
+    });
+    for(const floor of this.floorModels){lowerCourtyardParapets(floor.getObject3D('mesh'));weatherBuilding(floor.getObject3D('mesh'));}
+    openDoorways(this.floorModels.map(floor=>floor.getObject3D('mesh')));
+    const campus=this.exterior.getObject3D('mesh');
+    campus.updateWorldMatrix(true,true);
+    const trees=[],bases=[],crowns=[];
+    campus.traverse(o=>{
+      if(o.name.startsWith('TreeFire_')){const p=o.getWorldPosition(new T.Vector3());trees.push(p);bases.push(new T.Vector3().fromArray(o.userData.base));crowns.push(new T.Vector3().fromArray(o.userData.crown));}
+      if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}
+    });
+
+    this.walkWorld=new WorldWalk([campus,...this.floorModels.map(e=>e.getObject3D('mesh')),$('authored').getObject3D('training-room')],this.doorPivot);
+    this.incident=new Incident(this.el.object3D,this.walkWorld);
+    this.guide=new FloorGuide(this.el.object3D,this.walkWorld);this.guideRebuilt=0;
+    this.incident.addBurningTrees(trees,bases,crowns);
+    this.move=(p,dx,dz)=>this.walkWorld.move(p,dx,dz);
+    this.loaded=true;$('start').disabled=false;$('start').textContent='Main di layar';this.updateVR();
+    if(new URLSearchParams(location.search).get('preview')==='props')this.openPropPreview();
+  },
+  async openPropPreview(){
+    await Promise.all(['nara-model','apar-model'].map(id=>new Promise(resolve=>{
+      const entity=$(id);
+      if(entity.getObject3D('mesh'))resolve();
+      else entity.addEventListener('model-loaded',resolve,{once:true});
+    })));
+    $('audio-enabled').checked=false;
+    $('start-floor').value='1';this.resetStart();
+    this.rig.object3D.position.set(6,.21,34.4);
+    this.rig.object3D.rotation.y=-T.MathUtils.degToRad(20);
+    this.action('start');
+  },
+  bindSprayCanvas(){
+    if(this.sprayCanvasBound||!this.el.canvas)return;
+    this.sprayCanvasBound=true;this.el.canvas.addEventListener('pointerdown',this.canvasDown);
+  },
+  prepareHeldApar(){
+    this.heldDesktop.getObject3D('mesh')?.traverse(object=>{
+      if(!object.isMesh)return;
+      object.renderOrder=20;
+      object.material=(Array.isArray(object.material)?object.material:[object.material]).map(material=>{
+        const copy=material.clone();copy.depthTest=false;copy.depthWrite=false;return copy;
+      });
+      if(object.material.length===1)object.material=object.material[0];
+    });
+  },
+  setSpraying(active){
+    this.sprayHeld=Boolean(active&&this.state.phase==='playing'&&this.state.aparHeld&&this.state.aparCharge>0);
+
+  },
+  pickupApar(){
+    if(this.scenario||this.state.phase!=='playing'||(this.state.aparHeld&&this.state.aparCharge>0)||this.position().y>levels[0]+.75)return;
+    if(distance(this.position(),APAR)>2.1){this.say('Dekati APAR di dinding kelas untuk mengambilnya.');return;}
+    this.state.aparHeld=true;this.state.aparCharge=APAR_CAPACITY;
+    this.say('APAR sudah di tangan. Dekati api dari jalur aman, arahkan ke dasar api, lalu tahan Spasi atau tombol Semprot.');
+    this.updateUI();
+  },
+  sprayTarget(){
+    const vr=this.el.is('vr-mode'),source=vr?$('right-hand').object3D:this.eyes.object3D;
+    source.getWorldDirection(this.jetDirection).negate();
+    this.sprayGroup.getWorldPosition(this.jetOrigin);
+    const aim=source.getWorldPosition(new T.Vector3()).addScaledVector(this.jetDirection,6.5);
+    this.jetDirection.subVectors(aim,this.jetOrigin).normalize();
+    this.jetRange=this.walkWorld.cast(this.jetOrigin,this.jetDirection,6.5);
+    let closest=null,best=Infinity;
+    const delta=new T.Vector3(),ray=new T.Vector3();
+    const consider=(target,p,radius)=>{
+      delta.subVectors(p,this.jetOrigin);
+      const along=delta.dot(this.jetDirection);
+      if(along<0||along-radius>this.jetRange||along>=best)return;
+      if(delta.lengthSq()-along*along>(radius+.08*along)**2)return;
+      const dist=delta.length();ray.copy(delta).normalize();
+      if(this.walkWorld.cast(this.jetOrigin,ray,dist)<dist-radius)return;
+      closest=target;best=along;
+    };
+    if(!this.state.fireExtinguished)consider('mission',FIRE,.64);
+    for(const target of this.incident.targets){
+      if(target.health>0)for(const p of target.aim)consider(target,p,.55);
+    }
+    return closest;
+  },
+  aimAtFire(){return Boolean(this.sprayTarget());},
+  updateAparUI(){
+    const held=this.state.aparHeld,active=this.state.phase==='playing';
+    const stocked=!held||this.state.aparCharge<=0;this.aparWorld.setAttribute('visible',stocked);this.aparHitbox.setAttribute('visible',stocked);
+    this.aparWorld.classList.toggle('interactive',stocked);this.aparHitbox.classList.toggle('interactive',stocked);
+    $('apar-held-desktop').setAttribute('visible',held&&!this.el.is('vr-mode'));
+    $('apar-held-vr').setAttribute('visible',held&&this.el.is('vr-mode'));
+    $('apar-status').hidden=!held||!active;
+    $('spray-button').hidden=!held||!active||this.state.aparCharge<=0;
+    $('aim-reticle').hidden=!held||!active||this.state.aparCharge<=0;
+    if(held){
+      const percent=Math.ceil(this.state.aparCharge/APAR_CAPACITY*100);
+      const label=this.state.aparCharge<=0?'APAR HABIS':`APAR ${percent}% · arahkan ke dasar api`;
+      if($('apar-status').textContent!==label)$('apar-status').textContent=label;
+    }
+  },
+  material(color,roughness=.85){return new T.MeshStandardMaterial({color,roughness});},
+  box(parent,x,y,z,w,h,d,material){const mesh=new T.Mesh(new T.BoxGeometry(w,h,d),material);mapSurface(mesh.geometry,material.userData.metres);mesh.position.set(x,y,z);parent.add(mesh);return mesh;},
+  text(parent,value,x,y,z,width=2,color='#efffed',rotation=0){
+    const entity=document.createElement('a-text');entity.setAttribute('font','assets/vendor/Roboto-msdf.json');entity.setAttribute('value',value);entity.setAttribute('position',`${x} ${y} ${z}`);entity.setAttribute('rotation',`0 ${rotation} 0`);entity.setAttribute('align','center');entity.setAttribute('width',width);entity.setAttribute('color',color);entity.setAttribute('wrap-count',30);parent.appendChild(entity);return entity;
+  },
+  buildRoom(){
+    const root=new T.Group();$('authored').setObject3D('training-room',root);
+    setDaylight(this.el.object3D);
+    const wall=scannedSurface('painted_plaster_wall',2.8,.94,.18);
+    const floor=scannedSurface('terrazzo_tiles',2.2,.8,.28);
+    const wood=scannedSurface('wood_table_001',1.6,.8,.25);
+    const trim=this.material('#3d5651'),metal=this.material('#404745',.45);
+    // The overview source omits some walkable surfaces. Keep original GLB intact;
+    // supply an explicit training floor under each constrained navigation strip.
+    const soil=scannedSurface('aerial_grass_rock',7,1,.3);soil.userData.exteriorSoil=true;
+    // Leave a real opening for the widened sloped courtyard mesh and its lower playing surface.
+    for(const [x,z,w,d] of [[0,-41.75,120,36.5],[0,41.675,120,36.65],[-37.875,-0.075,44.25,46.85],[45.4,-0.075,29.2,46.85]])
+      this.box(root,x,-.12,z,w,.15,d,soil);
+    this.box(root,6.08,.15,34.35,7.7,.12,10.15,floor);
+    for(const [y,h] of [[.71,1],[3.22,.65]])this.box(root,2.35,y,34.35,.18,h,10.15,wall);
+    for(const z of [29.94,38.76])this.box(root,2.35,2.05,z,.18,1.72,1.32,wall);
+    this.box(root,9.8,1.85,34.35,.18,3.3,10.15,wall);
+    this.box(root,6.08,1.85,39.35,7.7,3.3,.16,wall);this.box(root,6.08,3.55,34.35,7.7,.14,10.15,wall);
+    this.box(root,2.72,1.85,29.5,.76,3.3,.18,wall);this.box(root,7.28,1.85,29.5,5.16,3.3,.18,wall);this.box(root,3.9,3.18,29.5,1.6,.74,.18,wall);
+    for(const x of [3.04,4.76])this.box(root,x,1.46,29.52,.1,2.5,.25,trim);
+    this.box(root,3.9,2.72,29.52,1.85,.12,.25,trim);
+    this.doorPivot=new T.Group();this.doorPivot.position.set(3.1,.21,29.5);root.add(this.doorPivot);
+    this.box(this.doorPivot,.8,1.2,0,1.6,2.4,.1,wood);this.box(this.doorPivot,1.4,1.15,.09,.18,.04,.09,metal);
+    const door=document.createElement('a-box');door.id='training-door';door.classList.add('interactive');door.setAttribute('position','3.9 1.4 29.52');door.setAttribute('width','1.6');door.setAttribute('height','2.4');door.setAttribute('depth','.16');door.setAttribute('material','opacity: 0; transparent: true; depthWrite: false');door.addEventListener('click',()=>this.action('interact'));$('authored').appendChild(door);
+    this.box(root,7.2,1.95,29.63,3.25,1.3,.08,trim);this.text($('authored'),'INFORMATIKA ITS\nIF 104',7.2,1.95,29.7,2.8);
+    this.box(root,3.9,2.95,29.62,1.7,.36,.08,trim);this.text($('authored'),'KELUAR',3.9,2.95,29.69,1.4);
+    const glazing=new T.MeshStandardMaterial({color:'#b5d1d1',metalness:.86,roughness:.12});
+    for(const z of [31.85,34.35,36.85])this.box(root,2.343,1.84,z,.012,1.16,2.42,glazing);
+    const contact=new T.MeshBasicMaterial({map:new T.TextureLoader().load('assets/surfaces/contact.png'),transparent:true,depthWrite:false});
+    const footprint=new T.PlaneGeometry(2.15,2.2);
+    for(const {x,z} of FURNITURE){
+      const shade=new T.Mesh(footprint,contact);shade.rotation.x=-Math.PI/2;
+      shade.position.set(x,.216,z+.28);root.add(shade);
+      this.box(root,x,.97,z,1.25,.09,.65,wood);
+      for(const dx of [-.5,.5])for(const dz of [-.22,.22])this.box(root,x+dx,.59,z+dz,.045,.72,.045,metal);
+      
+    }
+    const bulb=new T.MeshBasicMaterial({color:'#fff2cc'});
+    for(const z of [32,36.5]){this.box(root,5.4,3.44,z,1.5,.04,.28,bulb);const light=new T.PointLight('#ffefd5',9,12,2);light.position.set(5.4,3.15,z);root.add(light);}
+    // One local shadow map covers the classroom, including the window opening.
+    const sunlight=new T.DirectionalLight('#fff1d7',1.8);
+    sunlight.position.set(-7,5.8,37.5);sunlight.target.position.set(6,.45,33.7);
+    sunlight.castShadow=true;sunlight.shadow.mapSize.set(1024,1024);
+    Object.assign(sunlight.shadow.camera,{left:-8,right:8,top:6,bottom:-6,near:1,far:28});
+    sunlight.shadow.camera.updateProjectionMatrix();sunlight.shadow.normalBias=.015;
+    root.add(sunlight,sunlight.target);
+    root.traverse(obj=>{if(obj.isMesh){obj.receiveShadow=true;obj.castShadow=obj.geometry.parameters?.width<20;}});
+    const detail=$('if104-details');
+    const castDetails=()=>detail.getObject3D('mesh')?.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}});
+    detail.addEventListener('model-loaded',castDetails);castDetails();
+    this.box(root,9.63,.71,31.5,.31,.08,.36,metal);
+    this.box(root,28,-.60,-21,5,1.50,5,this.material('#728e76'));
+    for(const {point,label} of EXITS)this.sign(point.x,2.1,point.z,'KELUAR\n'+label.toUpperCase(),point.z>0?180:0);
+  },
+  sign(x,y,z,text,rotation,color='#23624b'){
+    const entity=document.createElement('a-entity');entity.setAttribute('position',`${x} ${y} ${z}`);entity.setAttribute('rotation',`0 ${rotation} 0`);
+    const post=new T.Mesh(new T.CylinderGeometry(.042,.052,y+1.08,8),this.material('#586464'));
+    post.position.set(-1.17,-(y+1.08)/2,-.05);entity.object3D.add(post);
+    const plane=document.createElement('a-plane');plane.setAttribute('width','2.7');plane.setAttribute('height','.65');plane.setAttribute('material',`shader: flat; color: ${color}; side: double`);entity.appendChild(plane);this.text(entity,text,0,0,.02,2.4);$('authored').appendChild(entity);
+  },
+  buildEffects(){
+    this.effectGroup=new T.Group();$('effects').setObject3D('hazard',this.effectGroup);
+    const fireMaterial=trainingFlameMaterial(), smokeMaterial=softSprite(true);
+    for(let i=0;i<9;i++){
+      const flame=new T.Sprite(fireMaterial);
+      flame.position.set(14.4+Math.sin(i*2)*.45,.81,27+Math.cos(i*2)*.99);
+      flame.scale.x=.75+(i%3)*.14;this.effectGroup.add(flame);this.flames.push(flame);
+    }
+    for(let i=0;i<16;i++){const puff=new T.Sprite(smokeMaterial);this.effectGroup.add(puff);this.smoke.push(puff);}
+    this.fireLight=new T.PointLight('#ff9a42',8,9,2);this.fireLight.position.set(14,1.2,27);this.effectGroup.add(this.fireLight);
+
+  },
+  buildSpray(){
+    this.sprayGroup=new T.Group();this.sprayGroup.position.set(.3,-.35,-.8);this.sprayGroup.visible=false;this.eyes.object3D.add(this.sprayGroup);
+    this.powder=new PowderJet(this.el.object3D);this.jetOrigin=new T.Vector3();this.jetDirection=new T.Vector3();this.jetRange=0;
+  },
+  buildMarkers(){
+    for(const {point} of EXITS){
+      const assembly=document.createElement('a-ring');assembly.setAttribute('position',`${point.x} ${point.y+.025} ${point.z}`);assembly.setAttribute('rotation','-90 0 0');assembly.setAttribute('radius-inner','1.2');assembly.setAttribute('radius-outer','1.5');assembly.setAttribute('material','shader: flat; color: #a9e7a1; side: double');$('authored').appendChild(assembly);
+    }
+  },
+  buildVRButtons(){
+    this.vrButtons=[];
+    for(const [index,action]of ['start','pause','help','restart','audio'].entries()){
+      const button=document.createElement('a-plane');button.setAttribute('width','.28');button.setAttribute('height','.15');button.setAttribute('position',`${(index-2)*.31} 0 0`);button.setAttribute('material','shader: flat; color: #386054');button.classList.add('interactive');button.addEventListener('click',()=>this.action(action));const label=this.text(button,action,0,0,.005,.27);$('vr-buttons').appendChild(button);this.vrButtons.push({button,label,action});
+    }
+  },
+  position(){const p=new T.Vector3();this.eyes.object3D.getWorldPosition(p);return{x:p.x,y:this.rig.object3D.position.y,z:p.z};},
+  placePlayer(p){
+    this.rig.object3D.position.y=p.y??levels[0];
+    if(this.el.is('vr-mode')){const head=this.position();this.rig.object3D.position.x+=p.x-head.x;this.rig.object3D.position.z+=p.z-head.z;}
+    else this.rig.object3D.position.set(p.x,p.y??levels[0],p.z);
+  },
+  resetStart(){
+    const mode=$('start-floor').value;
+    this.scenario=mode.startsWith('evac-')?planScenario({floor:Number(mode.slice(5)),level:Number($('difficulty').value)}):null;
+    $('level-select').hidden=!this.scenario;
+    this.upperDrill=mode==='3';
+    if(this.scenario){
+      const {spawn,roomLabel,level}=this.scenario;
+      this.rig.object3D.rotation.y=spawn.yaw;
+      this.placePlayer(spawn);
+      this.floor=floorNumber(spawn.y);
+      $('intro-route').textContent=roomLabel+' - '+LEVELS[level].summary;
+      return;
+    }
+    this.rig.object3D.rotation.y=this.upperDrill?Math.PI/2:-.31;
+    this.placePlayer(this.upperDrill?upperStart:SPAWN);
+    this.floor=floorNumber(this.position().y);
+    $('intro-route').textContent=this.upperDrill?'Turun ke IF 104, ambil APAR, lalu padamkan api yang menutup koridor timur.':'Ambil APAR di kelas, padamkan api di koridor timur, lalu menuju titik kumpul.';
+    $('finished-route').textContent=this.upperDrill?'Kamu turun dari lantai 3 dan keluar menuju parkiran.':'Kamu meninggalkan kelas dan keluar menuju parkiran.';
+  },
+  objective(){
+    if(this.scenario)return this.state.phase==='complete'?'Pintu keluar tercapai':'Keluar menuju parkiran motor atau mobil';
+    if(this.state.phase==='complete')return 'Pintu keluar tercapai';
+    if(this.position().y>levels[0]+.75)return 'Turuni tangga barat menuju lantai 1';
+    if(!this.state.aparHeld)return 'Ambil APAR di kelas IF 104';
+    return this.state.fireExtinguished?'Menuju parkiran':'Padamkan api di koridor timur';
+  },
+  missionHint(){
+    if(this.scenario){
+      if(this.state.phase==='complete')return 'Kamu tiba di pintu keluar latihan.';
+      if(this.scenario.level===1)return 'Ikuti panah ke pintu keluar terdekat.';
+      return 'Menjauhlah dari api agar nyawa tidak berkurang.';
+    }
+    if(this.position().y>.96)return 'Turun lewat tangga barat. Ikuti bordes dan putaran tangga sampai lantai satu.';
+    if(!this.state.aparHeld)return 'Ambil APAR di dinding kanan kelas IF 104.';
+    if(this.state.fireExtinguished)return this.state.phase==='complete'?'Kamu sudah tiba di area parkir.':'Api padam. Ikuti panah menuju parkiran.';
+    return 'Padamkan api di koridor timur. Arahkan semprotan ke dasar api.';
+  },
+  // Where Nara's floor arrows lead: the APAR (also to refill), the fire, then the assembly point.
+  guideGoal(){
+    const s=this.state;
+    if(!['playing','paused'].includes(s.phase))return null;
+    if(this.scenario)return this.scenario.level!==3||this.helpUntil>performance.now()?'evacuate':null;
+    if(!s.fireExtinguished&&(!s.aparHeld||s.aparCharge<=0))return 'apar';
+    return s.fireExtinguished?'assembly':'fire';
+  },
+  showGuide(goal){
+    const p=this.position();
+    let points;
+    if(this.scenario||goal==='assembly'){
+      const hazards=this.scenario?knownFires(this.scenario,this.state):[];
+      const exits=exitsByDistance(p);
+      const route=exits.map(exit=>evacuationRoute(p,hazards,[exit.id])).find(Boolean)
+        ??evacuationRoute(p,[],[exits[0].id]);
+      this.guideExit=route?.exit;
+      points=route?.points??[];
+    }
+    this.guide.show(p,goal,points);
+  },
+  clearScenarioFires(){
+    for(const mesh of this.scenarioPlumes||[]){
+      mesh.removeFromParent();mesh.geometry.dispose();mesh.material.dispose();
+    }
+    this.scenarioPlumes=[];
+  },
+  refreshFires(){
+    this.clearScenarioFires();
+    const fires=this.scenario?activeFires(this.scenario,this.state):[];
+    const parts=fires.flatMap(f=>f.parts.map(part=>({...part,y:f.y})));
+    if(parts.length){
+      const sites=parts.map(p=>new T.Vector3(p.x,p.y,p.z));
+      this.scenarioPlumes=[plumes(sites,false),plumes(sites,true)];
+      this.el.object3D.add(...this.scenarioPlumes);
+    }
+  },
+  updateGuide(time,active){
+    const goal=this.guideGoal();
+    if(goal!==this.guide.goal){if(goal){this.showGuide(goal);this.guideRebuilt=time;}else this.guide.hide();}
+    if(!active||!goal)return;
+    const position=this.position();
+    if(this.scenario?.level===1&&exitsByDistance(position)[0].id!==this.guideExit){
+      this.showGuide(goal);this.guideRebuilt=time;
+    }
+    const gap=this.guide.update(position,time/1000,this.gentle);
+    // Wandered off the arrows: redraw them from the current position.
+    if(gap>4.5&&time-this.guideRebuilt>1500){this.showGuide(goal);this.guideRebuilt=time;}
+  },
+  snapTurn(angle){const before=this.position();this.rig.object3D.rotation.y+=angle;const after=this.position();this.rig.object3D.position.x+=before.x-after.x;this.rig.object3D.position.z+=before.z-after.z;},
+  async action(action){
+    if(action==='vr'){
+      if(!navigator.xr){$('load-error').textContent='WebXR tidak tersedia di browser ini. Kamu tetap bisa bermain dengan keyboard atau layar sentuh.';return;}
+      try{if(!await navigator.xr.isSessionSupported('immersive-vr'))throw new Error('unsupported');await this.el.enterVR();}catch{$('load-error').textContent='Mode VR belum tersedia. Gunakan browser headset melalui HTTPS, atau lanjutkan di layar.';}
+      return;
+    }
+    if(action==='start'){
+      if(!this.loaded||this.state.phase!=='ready')return;
+      if(this.scenario)this.state=createEvacuationState();
+      this.state.phase='playing';this.helpUntil=0;this.refreshFires();this.gentle=$('gentle').checked;this.audioEnabled=$('audio-enabled').checked;this.setupAudio();this.say(this.scenario?this.missionHint():this.upperDrill?'Ikuti koridor ke barat. Di simpang belok kanan, lalu masuk tangga di kiri untuk turun.':'Alarm latihan berbunyi. Buka pintu kelas, tinggalkan barang, dan perhatikan jalur yang tersedia.');
+    }else if(action==='restart'){
+      this.setSpraying(false);this.state=createState();this.incident.reset();this.powder.clear();this.warnedCollapse=false;this.turnHeld=false;this.resetStart();this.clearScenarioFires();this.guide.hide();this.doorAngle=0;this.effectTime=0;this.sprayTime=0;this.keys.clear();this.say('Saya Nara, karakter virtual untuk latihan ini. Tekan Mulai untuk memulai sesi baru.');
+      const look=this.eyes.components['look-controls'];if(look){look.yawObject.rotation.y=0;look.pitchObject.rotation.x=0;}this.eyes.object3D.rotation.set(0,0,0);
+    }else if(action==='pause'){
+      if(this.state.phase==='playing')this.state.phase='paused';else if(this.state.phase==='paused')this.state.phase='playing';else return;this.keys.clear();this.setSpraying(false);
+    }else if(action==='help'){
+      if(this.state.phase==='ready')this.say('Saya Nara, karakter virtual untuk latihan ini, bukan petugas darurat. Tekan Mulai saat kamu siap.');
+      else{this.state.hints++;this.say(this.missionHint());this.helpUntil=performance.now()+20000;const goal=this.guideGoal();if(goal)this.showGuide(goal);}
+    }else if(action==='interact'){
+      if(this.state.phase!=='playing'||this.position().y>levels[0]+.75)return;
+      if(!this.scenario&&(!this.state.aparHeld||this.state.aparCharge<=0)&&distance(this.position(),APAR)<=2.1){this.pickupApar();return;}
+      if(this.state.doorOpen)return;
+      if(distance(this.position(),{x:3.9,z:29.5})>3){this.say('Dekati pintu bertanda KELUAR untuk membukanya.');return;}
+      this.state.doorOpen=true;this.say('Pintu terbuka. Perhatikan area yang ditutup, lalu tentukan jalur alternatif.');
+    }else if(action==='audio'){
+      this.audioEnabled=!this.audioEnabled;$('audio-enabled').checked=this.audioEnabled;if(this.audioEnabled)this.setupAudio();
+    }
+    this.updateAudio();this.updateUI();
+  },
+  setupAudio(){
+    if(!this.audioEnabled)return;
+    try{
+      if(!this.audio){const Ctx=window.AudioContext||window.webkitAudioContext;this.audio=new Ctx();this.oscillator=this.audio.createOscillator();this.gain=this.audio.createGain();this.gain.gain.value=0;this.oscillator.type='sine';this.oscillator.connect(this.gain);this.gain.connect(this.audio.destination);this.oscillator.start();}
+      this.mixer??=new IncidentAudio(this.audio);this.mixer.enable(this.state.phase==='playing');this.audio.resume().catch(()=>{});
+    }catch{this.audioEnabled=false;}
+  },
+  updateAudio(){
+    this.mixer?.enable(this.audioEnabled && ['playing','complete'].includes(this.state.phase));
+    if(this.gain){const now=this.audio.currentTime;this.gain.gain.cancelScheduledValues(now);this.gain.gain.setTargetAtTime(this.audioEnabled&&this.state.phase==='playing'?.025:0,now,.08);}
+    $('audio-toggle').textContent=this.audioEnabled?'Audio aktif':'Audio mati';
+  },
+  say(line){this.mixer?.speak(line);this.currentHint=line;this.captionUntil=performance.now()+9000;$('caption').hidden=false;$('nara-line').textContent=line;this.updateVR();},
+  updateHealth(){
+    const health=Math.ceil(this.state.health);
+    $('health-hud').hidden=this.state.phase!=='playing'||this.scenario?.level===1;
+    if($('health').value!==health){
+      $('health').value=health;
+      $('health-value').textContent=health+'%';
+    }
+    const bar=$('vr-health');
+    bar.object3D.visible=!$('health-hud').hidden;
+    $('vr-health-fill').object3D.scale.x=Math.max(.001,health/100);
+  },
+  advance(dt){
+    const p=this.position();
+    const fires=this.scenario?activeFires(this.scenario,this.state):this.incident.targets
+      .filter(target=>target.health>0&&Math.abs(target.p.y-p.y)<1.6)
+      .map(({p})=>({y:p.y,parts:[{x:p.x,z:p.z,r:.45}]}));
+    if(!this.scenario&&!this.state.fireExtinguished)fires.push({y:levels[0],parts:[{x:FIRE.x,z:FIRE.z,r:1.25}]});
+    applyFireDamage(this.state,p,fires,dt);
+    this.updateHealth();
+    if(this.state.phase==='failed'){
+      this.keys.clear();this.setSpraying(false);
+      $('finished-route').textContent='Nyawa habis karena paparan api.';
+      this.say('Nyawa habis. Mulai ulang dan jaga jarak dari api.');
+      this.updateUI();this.updateAudio();
+      return;
+    }
+    const y=this.position().y, floor=floorNumber(y);
+    if(floor!==this.floor){this.floor=floor;this.updateUI();}
+    if(this.scenario){
+      const events=advanceEvacuation(this.scenario,this.state,this.position());
+      if(events.some(event=>event.type==='erupt'))this.refreshFires();
+      if(events.some(event=>event.type==='discover')){
+        this.say('Ada api di depan. Perhatikan jalur yang masih terbuka.');
+        const goal=this.guideGoal();if(goal)this.showGuide(goal);
+      }
+      const complete=events.find(event=>event.type==='complete');
+      if(complete){
+        $('finished-route').textContent='Kamu tiba di '+complete.exit.label+'.';
+        this.say(this.missionHint());this.updateUI();this.updateAudio();
+      }
+      return;
+    }
+    if(this.upperDrill && this.state.checkpoint===0 && Math.abs(y-levels[1])<.06){
+      this.state.checkpoint=1;this.say('Lantai 2. Lanjutkan lewat putaran tangga berikutnya menuju lantai 1.');
+    }
+    if(this.currentObjective!==this.objective())this.updateUI();
+    if(y>levels[0]+.75)return;
+    const before=this.state.checkpoint;
+
+    updateProgress(this.state,this.position());
+    if(this.state.phase==='complete')$('finished-route').textContent='Kamu keluar menuju '+reachedExit(p).label+'.';
+    if(before!==this.state.checkpoint){this.say(this.missionHint());this.updateUI();this.updateAudio();}
+  },
+  updateUI(){
+    const phase=this.state.phase;document.body.dataset.phase=phase;$('overlay').hidden=phase==='playing';$('intro').hidden=phase!=='ready';$('pause-dialog').hidden=phase!=='paused';$('complete-dialog').hidden=!['complete','failed'].includes(phase);$('result-title').textContent=phase==='failed'?'Evakuasi terhenti.':'Latihan selesai.';this.currentObjective=this.objective();$('objective').textContent=this.currentObjective;$('floor-label').textContent='LATIHAN EVAKUASI / LANTAI '+this.floor;$('clock').textContent=timeLabel(this.state.elapsed);
+    $('training-door')?.classList.toggle('interactive',!this.state.doorOpen);
+    if(phase==='complete'&&this.scenario)$('summary').textContent='Durasi '+timeLabel(this.state.elapsed)+' | Bantuan Nara '+this.state.hints;
+    if(phase==='complete'&&!this.scenario)$('summary').innerHTML=`<div><dt>Durasi latihan</dt><dd>${timeLabel(this.state.elapsed)}</dd></div><div><dt>Checkpoint</dt><dd>4 / 4</dd></div><div><dt>Bantuan Nara</dt><dd>${this.state.hints}</dd></div><div><dt>Api latihan</dt><dd>${this.state.fireExtinguished?'Padam':'Dihindari'}</dd></div>`;
+    if(phase==='failed')$('summary').textContent='Durasi '+timeLabel(this.state.elapsed);
+    this.updateHealth();this.updateAparUI();this.updateVR();
+  },
+  updateVR(){
+    if(!$('vr-caption'))return;
+    const prefix={ready:'PERSIAPAN',playing:'L'+this.floor+' / '+this.objective(),paused:'DIJEDA',failed:'NYAWA HABIS',complete:'SELESAI - '+timeLabel(this.state.elapsed)}[this.state.phase];
+    const compact=this.state.phase==='playing' && performance.now()>this.captionUntil;
+    $('vr-caption').setAttribute('value',compact?prefix:prefix+'\n'+this.currentHint);
+    $('vr-hud').querySelector('a-plane').setAttribute('height',compact?.34:.65);
+    $('vr-caption').setAttribute('position',compact?'-.73 .11 .01':'-.73 .18 .01');
+    $('vr-buttons').setAttribute('position',compact?'0 -.075 .02':'0 -.2 .02');
+    for(const item of this.vrButtons||[]){const labels={start:'MULAI',pause:this.state.phase==='paused'?'LANJUT':'JEDA',help:'BANTU',restart:'ULANG',audio:this.audioEnabled?'SENYAP':'AUDIO'};const visible=({ready:['start'],playing:['pause'],paused:['pause','help','audio','restart'],complete:['restart'],failed:['restart']})[this.state.phase].includes(item.action);item.label.setAttribute('value',labels[item.action]);if(this.state.phase==='playing'||this.state.phase==='ready'||['complete','failed'].includes(this.state.phase))item.button.setAttribute('position','0 0 0');else item.button.setAttribute('position',((['pause','help','audio','restart'].indexOf(item.action)-1.5)*.31)+' 0 0');item.button.setAttribute('visible',visible);item.button.classList.toggle('interactive',this.el.is('vr-mode')&&visible);}
+  },
+  tick(time,delta){
+    if(!this.loaded)return;if(performance.now()>this.captionUntil&&!$('caption').hidden){$('caption').hidden=true;this.updateVR();}const dt=Math.min((delta||0)/1000,.05);const active=this.state.phase==='playing';
+    this.doorAngle=T.MathUtils.damp(this.doorAngle,this.state.doorOpen?-Math.PI/2:0,8,dt);this.doorPivot.rotation.y=this.doorAngle;
+    this.effectGroup.visible=!this.scenario&&this.state.phase!=='ready';this.incident.root.visible=this.effectGroup.visible;
+    if(active){
+      this.state.elapsed+=dt;this.effectTime+=dt;
+      const camera=this.el.camera;
+      camera.getWorldDirection(this.heading);this.heading.y=0;this.heading.normalize();
+      if(this.el.is('vr-mode')){
+        const sources=this.el.renderer.xr.getSession()?.inputSources;
+        const look=thumbstick(sources,'right').x;
+        if(Math.abs(look)<.35)this.turnHeld=false;
+        if(!this.turnHeld&&Math.abs(look)>.75){this.snapTurn(-Math.sign(look)*Math.PI/6);this.turnHeld=true;}
+        camera.getWorldDirection(this.heading);this.heading.y=0;this.heading.normalize();
+        const pos=this.position(),next=controllerStep(pos,thumbstick(sources,'left'),this.heading,dt,this.move);
+        if(next!==pos)this.placePlayer(next);
+      }else{
+        const forward=Number(this.keys.has('KeyW')||this.keys.has('ArrowUp'))-Number(this.keys.has('KeyS')||this.keys.has('ArrowDown'));
+        const right=Number(this.keys.has('KeyD')||this.keys.has('ArrowRight'))-Number(this.keys.has('KeyA')||this.keys.has('ArrowLeft'));
+        if(forward||right){const direction=new T.Vector3();this.eyes.object3D.getWorldDirection(direction);direction.y=0;direction.normalize();const side=new T.Vector3(direction.z,0,-direction.x);const length=Math.hypot(forward,right);const step=direction.multiplyScalar(-forward).add(side.multiplyScalar(right)).multiplyScalar(1.8*dt/length);this.placePlayer(this.move(this.position(),step.x,step.z));}
+      }
+      const p=this.position();
+      for(const mesh of this.scenarioPlumes||[])mesh.material.uniforms.time.value=this.effectTime;
+      const nearest=this.scenario?activeFires(this.scenario,this.state)[0]:this.incident.update(this.state.elapsed,dt,p,this.gentle,site=>{
+        this.mixer?.collapse(site,p,this.heading);
+        if(!this.warnedCollapse){this.warnedCollapse=true;this.say('Ada bagian plafon yang runtuh. Ikuti koridor menuju tangga barat.');}
+      });
+      const missionNear=!this.scenario&&!this.state.fireExtinguished && (!nearest || Math.hypot(FIRE.x-p.x,FIRE.y-p.y,FIRE.z-p.z)<Math.hypot(nearest.x-p.x,nearest.y-p.y,nearest.z-p.z));
+      this.mixer?.update(missionNear?FIRE:nearest,p,this.heading);
+      this.advance(dt);
+      $('clock').textContent=timeLabel(this.state.elapsed);
+      if(this.oscillator)this.oscillator.frequency.setTargetAtTime(770+150*Math.sin(this.effectTime*2.2),this.audio.currentTime,.1);
+    }
+    this.updateGuide(time,active);
+    const nearApar=active&&!this.scenario&&this.position().y<.95&&(!this.state.aparHeld||this.state.aparCharge<=0)&&distance(this.position(),APAR)<=2.1;
+    const nearDoor=active&&this.position().y<.95&&!this.state.doorOpen&&distance(this.position(),{x:3.9,z:29.5})<=3;
+    $('interaction').hidden=!nearApar&&!nearDoor;
+    if(nearApar||nearDoor)$('interaction').innerHTML=nearApar?'Tekan <kbd>E</kbd> untuk mengambil APAR':'Tekan <kbd>E</kbd> untuk membuka pintu';
+    const target=active&&this.state.aparHeld?this.sprayTarget():null;
+    $('aim-reticle').classList.toggle('aimed',Boolean(target));
+    const previousStrength=this.state.fireStrength,used=Math.min(dt,this.state.aparCharge);
+    const emitting=this.sprayHeld&&sprayExtinguisher(this.state,dt,target==='mission');
+    if(active)this.powder.update(dt,emitting,this.jetOrigin,this.jetDirection,this.jetRange);
+    else this.powder.mesh.visible=false;
+    if(emitting){
+      if(target && target!=='mission')this.incident.setHealth(target,Math.max(0,target.health-used/2.4));
+      const percent=Math.ceil(this.state.aparCharge/APAR_CAPACITY*100);
+      if(percent!==this.lastAparPercent){this.lastAparPercent=percent;this.updateAparUI();}
+    }
+    if(previousStrength>0&&this.state.fireExtinguished){
+      this.setSpraying(false);this.say(this.missionHint());this.updateUI();
+    }else if(emitting&&this.state.aparCharge<=0){
+      this.setSpraying(false);this.say('APAR habis. Kembali ke tempat APAR di kelas untuk mengisi ulang.');this.updateUI();
+    }
+    const strength=this.scenario?0:this.state.fireStrength;
+    animateTrainingFlame(this.flames[0].material,this.effectTime*(this.gentle?.4:1));
+    this.fireLight.intensity=8*strength;
+    if(this.smoke.length)this.smoke[0].material.opacity=.2*strength;
+    for(let i=0;i<this.smoke.length;i++){
+      const age=(this.effectTime*.3+i/this.smoke.length)%1,puff=this.smoke[i];puff.position.set(14.3+Math.sin(i*4+age*2)*(.5+age),.6+age*3,27+Math.cos(i*3)*(.5+age));puff.scale.setScalar(.5+age*2);puff.visible=!this.gentle||i<4;
+    }
+    for(const puff of this.smoke)puff.visible=strength>0&&puff.visible;
+    for(let i=0;i<this.flames.length;i++){const flame=this.flames[i];flame.visible=strength>0;flame.scale.y=(this.gentle?1:.8+.25*Math.sin(this.effectTime*5+i*2))*strength;}
+
+  },
+  remove(){window.removeEventListener('keydown',this.keyDown);window.removeEventListener('keyup',this.keyUp);window.removeEventListener('pointerup',this.pointerUp);this.el.canvas?.removeEventListener('pointerdown',this.canvasDown);if(this.audio)this.audio.close();}
+});

@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1c3534">
+  <title>NARA · Demo VR APAR</title>
+  <!-- A-Frame 1.7.1 is bundled under the MIT license below. -->
+  <!--
+__AFRAME_LICENSE__
+  -->
+  <style>
+    html,body{width:100%;height:100%;margin:0;overflow:hidden;background:#1c3534;font-family:system-ui,sans-serif}
+    #subtitle{position:fixed;z-index:5;left:50%;bottom:5vh;transform:translateX(-50%);width:min(740px,calc(100vw - 36px));box-sizing:border-box;padding:17px 22px;background:#142d2deb;border:1px solid #a4c5b6;color:#f4fff7;font-size:clamp(16px,2vw,20px);line-height:1.45;text-align:center;border-radius:8px;pointer-events:none}
+    #subtitle:empty{display:none}
+    #interact-prompt{position:fixed;z-index:4;left:50%;bottom:18vh;transform:translateX(-50%);padding:11px 18px;border:1px solid #ddf7e8;border-radius:7px;background:#142d2ddc;color:#f4fff7;font:600 17px system-ui,sans-serif;letter-spacing:.04em;pointer-events:none}
+    #interact-prompt[hidden]{display:none}
+    #reset-button{position:fixed;z-index:6;top:18px;right:18px;width:46px;height:46px;display:grid;place-items:center;padding:0;border:1px solid #d8efe3;border-radius:9px;background:#142d2ddb;color:#f4fff7;cursor:pointer}
+    #reset-button:hover,#reset-button:focus-visible{background:#315b53;outline:2px solid #f4fff7;outline-offset:2px}
+    #reset-button svg{width:25px;height:25px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+    .a-enter-vr-button{right:16px!important;bottom:16px!important}
+  </style>
+  <script id="nara-bytes" type="application/octet-stream">__NARA_BASE64__</script>
+  <script id="apar-bytes" type="application/octet-stream">__APAR_BASE64__</script>
+  <script>__AFRAME_SCRIPT__</script>
+  <script>
+    const T=AFRAME.THREE;
+    const byId=id=>document.getElementById(id);
+    const APAR={x:3.23,z:-1.45};
+    const NARA={x:-1.45,z:-1.55};
+    const FIRE=new T.Vector3(1.72,.62,-2.7);
+    const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
+    function embeddedModel(id){
+      const text=byId(id).textContent.trim();
+      const binary=atob(text);
+      const bytes=new Uint8Array(binary.length);
+      for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
+      return URL.createObjectURL(new Blob([bytes],{type:'model/gltf-binary'}));
+    }
+    AFRAME.registerComponent('nara-demo',{
+      init(){
+        this.rig=byId('rig');this.eyes=byId('eyes');this.nara=byId('nara');this.apar=byId('apar');
+        this.heldDesktop=byId('held-desktop');this.heldVR=byId('held-vr');this.rightHand=byId('right-hand');
+        this.keys=new Set();this.stick={x:0,y:0};this.held=false;this.spraying=false;this.aparPosition={...APAR};this.fireStrength=1;this.fireOut=false;this.sprayTime=0;
+        this.flames=[];this.smoke=[];this.subtitleTimer=null;
+        const naraUrl=embeddedModel('nara-bytes'),aparUrl=embeddedModel('apar-bytes');
+        this.nara.setAttribute('gltf-model',naraUrl);
+        for(const el of [this.apar,this.heldDesktop,this.heldVR])el.setAttribute('gltf-model',aparUrl);
+        this.heldDesktop.addEventListener('model-loaded',()=>this.prepareHeldModel());
+        if(this.heldDesktop.getObject3D('mesh'))this.prepareHeldModel();
+        this.nara.addEventListener('click',()=>this.talkToNara());
+        this.apar.addEventListener('click',()=>this.pickup());
+        byId('reset-button').addEventListener('click',()=>this.reset());
+        this.buildFire();this.buildSpray();
+        this.onKeyDown=e=>{
+          if(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyE','Space'].includes(e.code))e.preventDefault();
+          this.keys.add(e.code);
+          if(e.code==='Space')this.spraying=this.held&&!this.fireOut;
+          if(e.code==='KeyE'&&!e.repeat)this.interact();
+        };
+        this.onKeyUp=e=>{this.keys.delete(e.code);if(e.code==='Space')this.spraying=false;};
+        window.addEventListener('keydown',this.onKeyDown);window.addEventListener('keyup',this.onKeyUp);
+        window.addEventListener('blur',()=>{this.keys.clear();this.spraying=false;this.stick={x:0,y:0};});
+        this.rightHand.addEventListener('triggerdown',()=>{if(this.held&&!this.fireOut)this.spraying=true;});
+        this.rightHand.addEventListener('triggerup',()=>this.spraying=false);
+        byId('left-hand').addEventListener('thumbstickmoved',e=>{this.stick.x=e.detail.x;this.stick.y=e.detail.y;});
+        let turnReady=true;
+        this.rightHand.addEventListener('thumbstickmoved',e=>{
+          const x=e.detail.x;
+          if(Math.abs(x)<.3)turnReady=true;
+          if(turnReady&&Math.abs(x)>.75){this.rig.object3D.rotation.y-=Math.sign(x)*Math.PI/6;turnReady=false;}
+        });
+        this.el.addEventListener('enter-vr',()=>this.setVR(true));
+        this.el.addEventListener('exit-vr',()=>this.setVR(false));
+      },
+      prepareHeldModel(){
+        this.heldDesktop.getObject3D('mesh')?.traverse(object=>{
+          if(!object.isMesh)return;
+          object.renderOrder=20;
+          const materials=Array.isArray(object.material)?object.material:[object.material];
+          const copies=materials.map(material=>{const copy=material.clone();copy.depthTest=false;copy.depthWrite=false;return copy;});
+          object.material=Array.isArray(object.material)?copies:copies[0];
+        });
+      },
+      setVR(active){
+        this.spraying=false;
+        const parent=active?this.rightHand.object3D:this.eyes.object3D;
+        parent.add(this.sprayGroup);
+        this.sprayGroup.position.set(...(active?[0,-.17,-.22]:[.3,-.34,-.78]));
+        this.heldDesktop.setAttribute('visible',this.held&&!active);
+        this.heldVR.setAttribute('visible',this.held&&active);
+      },
+      position(){const p=new T.Vector3();this.eyes.object3D.getWorldPosition(p);return p;},
+      interact(){
+        const p=this.position();
+        const naraDistance=Math.hypot(p.x-NARA.x,p.z-NARA.z);
+        if(naraDistance<2.8){this.talkToNara();return;}
+        if(this.held){this.drop();return;}
+        if(Math.hypot(p.x-this.aparPosition.x,p.z-this.aparPosition.z)<2.25)this.pickup();
+      },
+      talkToNara(){
+        const p=this.position();
+        if(Math.hypot(p.x-NARA.x,p.z-NARA.z)>4.5)return;
+        const subtitle=byId('subtitle');subtitle.textContent='Halo saya NARA, Navigation and Rescue Assistant, sekarang ambil APAR di kanan ruangan lalu padamkan api';
+        clearTimeout(this.subtitleTimer);
+        this.subtitleTimer=setTimeout(()=>subtitle.textContent='',6500);
+      },
+      reset(){
+        this.keys.clear();this.stick={x:0,y:0};this.held=false;this.spraying=false;this.aparPosition={...APAR};
+        this.fireStrength=1;this.fireOut=false;this.sprayTime=0;this.sprayGroup.visible=false;
+        this.apar.setAttribute('visible',true);this.apar.classList.add('clickable');
+        this.apar.setAttribute('position',`${APAR.x} 0.72 ${APAR.z}`);this.apar.setAttribute('rotation','0 -90 0');
+        this.heldDesktop.setAttribute('visible',false);this.heldVR.setAttribute('visible',false);
+        this.rig.object3D.position.set(0,0,2.4);this.rig.object3D.rotation.set(0,T.MathUtils.degToRad(-10),0);
+        const look=this.eyes.components['look-controls'];
+        if(look){look.yawObject.rotation.y=0;look.pitchObject.rotation.x=0;}
+        this.eyes.object3D.rotation.set(0,0,0);
+        clearTimeout(this.subtitleTimer);byId('subtitle').textContent='';byId('interact-prompt').hidden=true;
+      },
+      pickup(){
+        if(this.held)return;
+        const p=this.position();
+        if(Math.hypot(p.x-this.aparPosition.x,p.z-this.aparPosition.z)>2.25)return;
+        this.held=true;this.apar.setAttribute('visible',false);this.apar.classList.remove('clickable');
+        this.heldDesktop.setAttribute('visible',!this.el.is('vr-mode'));
+        this.heldVR.setAttribute('visible',this.el.is('vr-mode'));
+      },
+      drop(){
+        if(!this.held)return;
+        const p=this.position(),forward=new T.Vector3();
+        this.eyes.object3D.getWorldDirection(forward).negate();forward.y=0;forward.normalize();
+        this.aparPosition={x:clamp(p.x+forward.x*2.15,-3.2,3.2),z:clamp(p.z+forward.z*2.15,-3.6,3.6)};
+        this.held=false;this.spraying=false;this.sprayGroup.visible=false;
+        this.heldDesktop.setAttribute('visible',false);this.heldVR.setAttribute('visible',false);
+        this.apar.setAttribute('position',`${this.aparPosition.x} 0.05 ${this.aparPosition.z}`);
+        this.apar.setAttribute('rotation','0 0 0');this.apar.setAttribute('visible',true);this.apar.classList.add('clickable');
+      },
+      buildFire(){
+        const group=new T.Group();byId('fire').setObject3D('fire-mesh',group);
+        const colors=['#ff6a26','#ffc36d','#d63f1f'];
+        for(let i=0;i<9;i++){
+          const mesh=new T.Mesh(new T.ConeGeometry(.13+(i%3)*.04,.62+(i%2)*.28,6),new T.MeshBasicMaterial({color:colors[i%3]}));
+          mesh.position.set(FIRE.x+Math.sin(i*2.4)*.27,.4+(i%2)*.08,FIRE.z+Math.cos(i*2.4)*.27);
+          group.add(mesh);this.flames.push(mesh);
+        }
+        const smokeMaterial=new T.MeshBasicMaterial({color:'#697670',transparent:true,opacity:.15,depthWrite:false});
+        for(let i=0;i<8;i++){
+          const mesh=new T.Mesh(new T.IcosahedronGeometry(.22,1),smokeMaterial);
+          group.add(mesh);this.smoke.push(mesh);
+        }
+        this.fireLight=new T.PointLight('#ff7a36',3.5,5,2);this.fireLight.position.copy(FIRE);group.add(this.fireLight);
+      },
+      buildSpray(){
+        this.sprayGroup=new T.Group();this.sprayGroup.position.set(.3,-.34,-.78);this.sprayGroup.visible=false;this.eyes.object3D.add(this.sprayGroup);
+        const material=new T.MeshBasicMaterial({color:'#eafff9',transparent:true,opacity:.75,depthWrite:false});
+        this.particles=[];
+        for(let i=0;i<26;i++){
+          const mesh=new T.Mesh(new T.SphereGeometry(.035,6,5),material);
+          this.sprayGroup.add(mesh);this.particles.push(mesh);
+        }
+      },
+      aimed(){
+        const source=this.el.is('vr-mode')?this.rightHand.object3D:this.eyes.object3D;
+        source.updateMatrixWorld(true);
+        const origin=new T.Vector3(),direction=new T.Vector3(),toward=new T.Vector3();
+        source.getWorldPosition(origin);source.getWorldDirection(direction).negate();toward.subVectors(FIRE,origin);
+        return toward.length()<4.8&&toward.length()>0&&direction.dot(toward.normalize())>Math.cos(Math.PI/7);
+      },
+      tick(time,delta){
+        const dt=Math.min((delta||0)/1000,.05);
+        const p=this.position(),nearApar=!this.held&&Math.hypot(p.x-this.aparPosition.x,p.z-this.aparPosition.z)<2.25;
+        const nearNara=Math.hypot(p.x-NARA.x,p.z-NARA.z)<2.8;
+        byId('interact-prompt').hidden=this.el.is('vr-mode')||(!nearApar&&!nearNara&&!this.held)||Boolean(byId('subtitle').textContent);
+        if(!this.el.is('vr-mode')){
+          const forward=Number(this.keys.has('KeyW')||this.keys.has('ArrowUp'))-Number(this.keys.has('KeyS')||this.keys.has('ArrowDown'));
+          const right=Number(this.keys.has('KeyD')||this.keys.has('ArrowRight'))-Number(this.keys.has('KeyA')||this.keys.has('ArrowLeft'));
+          this.move(forward,right,dt);
+        }else this.move(-this.stick.y,this.stick.x,dt);
+        const active=this.held&&this.spraying&&!this.fireOut;
+        this.sprayGroup.visible=active;
+        if(active){
+          this.sprayTime+=dt;
+          for(let i=0;i<this.particles.length;i++){
+            const age=(this.sprayTime*2.3+i/this.particles.length)%1,spread=.06+age*.24;
+            this.particles[i].position.set(Math.sin(i*9.1)*spread,Math.cos(i*12.3)*spread,-.15-age*2.7);
+          }
+          if(this.aimed())this.fireStrength=Math.max(0,this.fireStrength-dt/2.15);
+          if(this.fireStrength===0){this.fireOut=true;this.spraying=false;this.sprayGroup.visible=false;}
+        }
+        this.fireLight.intensity=3.5*this.fireStrength;
+        for(let i=0;i<this.flames.length;i++){
+          const flame=this.flames[i];flame.visible=!this.fireOut;
+          flame.scale.y=this.fireStrength*(.85+.18*Math.sin(time*.005+i*2));
+        }
+        for(let i=0;i<this.smoke.length;i++){
+          const puff=this.smoke[i],age=(time*.00024+i/this.smoke.length)%1;
+          puff.position.set(FIRE.x+Math.sin(i*3)*(.2+age*.25),.5+age*2,FIRE.z+Math.cos(i*4)*(.2+age*.25));
+          puff.scale.setScalar(.5+age);
+          puff.visible=!this.fireOut;
+        }
+      },
+      move(forward,right,dt){
+        if(!dt||(!forward&&!right))return;
+        const view=new T.Vector3();this.eyes.object3D.getWorldDirection(view).negate();view.y=0;view.normalize();
+        const side=new T.Vector3(-view.z,0,view.x);
+        const step=view.multiplyScalar(forward).add(side.multiplyScalar(right)).multiplyScalar(1.8*dt/Math.max(1,Math.hypot(forward,right)));
+        const p=this.rig.object3D.position;
+        p.x=clamp(p.x+step.x,-3.2,3.2);p.z=clamp(p.z+step.z,-3.6,3.6);
+      },
+      remove(){window.removeEventListener('keydown',this.onKeyDown);window.removeEventListener('keyup',this.onKeyUp);clearTimeout(this.subtitleTimer);}
+    });
+  </script>
+</head>
+<body>
+  <button id="reset-button" type="button" aria-label="Ulang dari awal" title="Ulang dari awal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1.2 6.2"/><path d="M4 4v6h6"/></svg></button>
+  <div id="interact-prompt" hidden>Press E</div>
+  <div id="subtitle" role="status" aria-live="polite"></div>
+  <a-scene nara-demo background="color:#829b98" renderer="antialias:true; colorManagement:true" webxr="referenceSpaceType:local-floor">
+    <a-entity light="type:ambient; intensity:1.2; color:#f2fff5"></a-entity>
+    <a-entity light="type:directional; intensity:1.1; color:#fff1d8" position="-2 4 2"></a-entity>
+    <a-box position="0 -0.08 0" width="7.2" height="0.16" depth="8" color="#aebdb3"></a-box>
+    <a-box position="0 3.3 0" width="7.2" height="0.12" depth="8" color="#e4e9dc"></a-box>
+    <a-box position="-3.6 1.62 0" width="0.16" height="3.24" depth="8" color="#d8e0d5"></a-box>
+    <a-box position="3.6 1.62 0" width="0.16" height="3.24" depth="8" color="#d8e0d5"></a-box>
+    <a-box position="0 1.62 -4" width="7.2" height="3.24" depth="0.16" color="#315b53"></a-box>
+    <a-box position="0 1.62 4" width="7.2" height="3.24" depth="0.16" color="#d8e0d5"></a-box>
+    <a-box position="-1.4 3.21 -0.3" width="1.6" height="0.035" depth="0.26" material="shader:flat;color:#fff6d7"></a-box>
+    <a-box position="1.4 3.21 -0.3" width="1.6" height="0.035" depth="0.26" material="shader:flat;color:#fff6d7"></a-box>
+    <a-entity id="nara" class="clickable" position="-1.45 1.11 -1.55" scale="0.2628 0.2628 0.2628" animation="property:position; to:-1.45 1.17 -1.55; dur:1800; dir:alternate; loop:true; easing:easeInOutSine"></a-entity>
+    <a-entity id="apar" class="clickable" position="3.23 0.72 -1.45" rotation="0 -90 0"></a-entity>
+    <a-entity id="fire"></a-entity>
+    <a-entity id="rig" position="0 0 2.4" rotation="0 -10 0">
+      <a-entity id="eyes" camera="fov:75; near:0.06; far:80" position="0 1.6 0" look-controls="pointerLockEnabled:false" wasd-controls="enabled:false">
+        <a-entity id="held-desktop" position="0.34 -0.54 -0.75" rotation="-18 -24 0" scale="0.82 0.82 0.82" visible="false"></a-entity>
+      </a-entity>
+      <a-entity id="left-hand" laser-controls="hand:left" raycaster="objects:.clickable; far:6"></a-entity>
+      <a-entity id="right-hand" laser-controls="hand:right" raycaster="objects:.clickable; far:6"><a-entity id="held-vr" position="0 -0.22 -0.18" rotation="-55 0 0" scale="0.9 0.9 0.9" visible="false"></a-entity></a-entity>
+    </a-entity>
+    <a-entity cursor="rayOrigin:mouse" raycaster="objects:.clickable; far:6"></a-entity>
+  </a-scene>
+</body>
+</html>
