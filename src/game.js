@@ -123,7 +123,18 @@ AFRAME.registerComponent('rescue-game',{
   },
   bindSprayCanvas(){
     if(this.sprayCanvasBound||!this.el.canvas)return;
-    this.sprayCanvasBound=true;this.el.canvas.addEventListener('pointerdown',this.canvasDown);
+    this.sprayCanvasBound=true;
+    this.el.canvas.addEventListener('pointerdown',this.canvasDown);
+    this.el.canvas.addEventListener('webglcontextlost',event=>{
+      event.preventDefault();
+      $('start').disabled=true;
+      $('load-error').textContent='Tampilan 3D terputus. Muat ulang halaman untuk mencoba lagi.';
+      if(this.state.phase==='playing')this.action('pause');
+    });
+    this.el.canvas.addEventListener('webglcontextrestored',()=>{
+      $('start').disabled=!this.loaded;
+      $('load-error').textContent='';
+    });
   },
   prepareHeldApar(){
     this.heldDesktop.getObject3D('mesh')?.traverse(object=>{
@@ -393,6 +404,9 @@ AFRAME.registerComponent('rescue-game',{
     }
     if(action==='start'){
       if(!this.loaded||this.state.phase!=='ready')return;
+      if(this.scenario&&($('start-floor').value!=='evac-'+this.scenario.floor||Number($('difficulty').value)!==this.scenario.level)){
+        this.resetStart();
+      }
       if(this.scenario)this.state=createEvacuationState();
       else this.prepareAparIncident();
       this.state.phase='playing';this.helpUntil=0;this.refreshFires();this.gentle=$('gentle').checked;this.audioEnabled=$('audio-enabled').checked;this.setupAudio();this.say(this.scenario?this.missionHint():this.upperDrill?'Ikuti koridor ke barat. Di simpang belok kanan, lalu masuk tangga di kiri untuk turun.':'Alarm latihan berbunyi. Buka pintu kelas, tinggalkan barang, dan perhatikan jalur yang tersedia.');
