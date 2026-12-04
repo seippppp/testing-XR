@@ -203,6 +203,11 @@ AFRAME.registerComponent('rescue-game',{
     setDaylight(this.el.object3D);
     const wall=scannedSurface('painted_plaster_wall',2.8,.94,.18);
     const floor=scannedSurface('terrazzo_tiles',2.2,.8,.28);
+    // Both floor-2 stair bays have a narrow gap between the treads and the slab.
+    // Build the landing at slab height so the visible surface also supports walking.
+    for(const side of [1,-1]){
+      this.box(root,-24.91,levels[1]-.06,side*18.15,.69,.12,5.3,floor).receiveShadow=true;
+    }
     const wood=scannedSurface('wood_table_001',1.6,.8,.25);
     const trim=this.material('#3d5651'),metal=this.material('#404745',.45);
     // The overview source omits some walkable surfaces. Keep original GLB intact;

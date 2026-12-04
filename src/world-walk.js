@@ -71,13 +71,6 @@ export class WorldWalk {
       if(!t.floor||t.min>p.y+.32||t.max<y)continue;
       if(this.ray.intersectTriangle(t.a,t.b,t.c,false,this.hit))y=Math.max(y,this.hit.y);
     }
-    // The source has an open seam between the last stair tread and its landing.
-    // Bridge this small area at the current storey without constraining travel.
-    if(x>=-25.4 && x<-20 && z>15.4 && z<20.85){
-      for(const landing of [.21,4.33,8.46]){
-        if(Math.abs(p.y-landing)<.34 && y<landing-.25)y=landing;
-      }
-    }
     // No stepping off ledges outside the stairwells (their treads have seams).
     const stairwell=x>-32.6&&x<-20&&Math.abs(z)>15.3&&Math.abs(z)<21;
     if(!stairwell&&(!Number.isFinite(y)||y<p.y-.45))return p;
