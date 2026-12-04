@@ -102,19 +102,24 @@ AFRAME.registerComponent('rescue-game',{
     for(const floor of this.floorModels){lowerCourtyardParapets(floor.getObject3D('mesh'));weatherBuilding(floor.getObject3D('mesh'));}
     openDoorways(this.floorModels.map(floor=>floor.getObject3D('mesh')));
     const campus=this.exterior.getObject3D('mesh');
-    campus.updateWorldMatrix(true,true);
-    const trees=[],bases=[],crowns=[];
-    campus.traverse(o=>{
-      if(o.name.startsWith('TreeFire_')){const p=o.getWorldPosition(new T.Vector3());trees.push(p);bases.push(new T.Vector3().fromArray(o.userData.base));crowns.push(new T.Vector3().fromArray(o.userData.crown));}
-      if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}
-    });
-
+    campus.traverse(o=>{if(o.isMesh)o.receiveShadow=true;});
     this.walkWorld=new WorldWalk([campus,...this.floorModels.map(e=>e.getObject3D('mesh')),$('authored').getObject3D('training-room')],this.doorPivot);
-    this.incident=new Incident(this.el.object3D,this.walkWorld);
     this.guide=new FloorGuide(this.el.object3D,this.walkWorld);this.guideRebuilt=0;
-    this.incident.addBurningTrees(trees,bases,crowns);
     this.move=(p,dx,dz)=>this.walkWorld.move(p,dx,dz);
     this.loaded=true;$('start').disabled=false;$('start').textContent='Main di layar';this.updateVR();
+  },
+  prepareAparIncident(){
+    if(this.incident)return;
+    const trees=[],bases=[],crowns=[];
+    this.exterior.getObject3D('mesh').traverse(o=>{
+      if(o.name.startsWith('TreeFire_')){
+        trees.push(o.getWorldPosition(new T.Vector3()));
+        bases.push(new T.Vector3().fromArray(o.userData.base));
+        crowns.push(new T.Vector3().fromArray(o.userData.crown));
+      }
+    });
+    this.incident=new Incident(this.el.object3D,this.walkWorld);
+    this.incident.addBurningTrees(trees,bases,crowns);
   },
   bindSprayCanvas(){
     if(this.sprayCanvasBound||!this.el.canvas)return;
@@ -389,9 +394,10 @@ AFRAME.registerComponent('rescue-game',{
     if(action==='start'){
       if(!this.loaded||this.state.phase!=='ready')return;
       if(this.scenario)this.state=createEvacuationState();
+      else this.prepareAparIncident();
       this.state.phase='playing';this.helpUntil=0;this.refreshFires();this.gentle=$('gentle').checked;this.audioEnabled=$('audio-enabled').checked;this.setupAudio();this.say(this.scenario?this.missionHint():this.upperDrill?'Ikuti koridor ke barat. Di simpang belok kanan, lalu masuk tangga di kiri untuk turun.':'Alarm latihan berbunyi. Buka pintu kelas, tinggalkan barang, dan perhatikan jalur yang tersedia.');
     }else if(action==='restart'){
-      this.setSpraying(false);this.state=createState();this.incident.reset();this.powder.clear();this.warnedCollapse=false;this.turnHeld=false;this.resetStart();this.clearScenarioFires();this.guide.hide();this.doorAngle=0;this.effectTime=0;this.sprayTime=0;this.keys.clear();this.say('Saya Nara, karakter virtual untuk latihan ini. Tekan Mulai untuk memulai sesi baru.');
+      this.setSpraying(false);this.state=createState();this.incident?.reset();this.powder.clear();this.warnedCollapse=false;this.turnHeld=false;this.resetStart();this.clearScenarioFires();this.guide.hide();this.doorAngle=0;this.effectTime=0;this.sprayTime=0;this.keys.clear();this.say('Saya Nara, karakter virtual untuk latihan ini. Tekan Mulai untuk memulai sesi baru.');
       const look=this.eyes.components['look-controls'];if(look){look.yawObject.rotation.y=0;look.pitchObject.rotation.x=0;}this.eyes.object3D.rotation.set(0,0,0);
     }else if(action==='pause'){
       if(this.state.phase==='playing')this.state.phase='paused';else if(this.state.phase==='paused')this.state.phase='playing';else return;this.keys.clear();this.setSpraying(false);
@@ -496,7 +502,8 @@ AFRAME.registerComponent('rescue-game',{
   tick(time,delta){
     if(!this.loaded)return;if(performance.now()>this.captionUntil&&!$('caption').hidden){$('caption').hidden=true;this.updateVR();}const dt=Math.min((delta||0)/1000,.05);const active=this.state.phase==='playing';
     this.doorAngle=T.MathUtils.damp(this.doorAngle,this.state.doorOpen?-Math.PI/2:0,8,dt);this.doorPivot.rotation.y=this.doorAngle;
-    this.effectGroup.visible=!this.scenario&&this.state.phase!=='ready';this.incident.root.visible=this.effectGroup.visible;
+    this.effectGroup.visible=!this.scenario&&this.state.phase!=='ready';
+    if(this.incident)this.incident.root.visible=this.effectGroup.visible;
     if(active){
       this.state.elapsed+=dt;this.effectTime+=dt;
       const camera=this.el.camera;
