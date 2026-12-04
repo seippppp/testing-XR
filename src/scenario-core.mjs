@@ -8,7 +8,7 @@ export const distance = (a,b) => Math.hypot(a.x-b.x,a.z-b.z);
 
 export const LEVELS = {
   1:{name:'Jalur langsung',arrows:'always',summary:'Ikuti panah ke pintu keluar terdekat.'},
-  2:{name:'Jalur terdekat terbakar',arrows:'never',summary:'Jalur terdekat terkena api. Pilih jalurmu sendiri atau gunakan APAR.'},
+  2:{name:'Jalur terdekat terbakar',arrows:'never',summary:'Jalur terdekat terkena api. Pilih jalurmu sendiri dan hindari api.'},
   3:{name:'Api menyebar',arrows:'help',summary:'Tanpa panah. Api bisa muncul di jalur terdekat dan di lantai 1.'}
 };
 // Distance at which the player notices a fire, and at which a hidden fire erupts.
@@ -116,16 +116,10 @@ export function planScenario({floor=1,level=1,random=Math.random,roomId=null}={}
 
 export function createState(){
   return {phase:'ready',health:100,elapsed:0,doorOpen:false,hints:0,aparHeld:false,aparCharge:APAR_CAPACITY,
-    known:[],erupted:[],fireHealth:{},exit:null,rerouted:0};
+    known:[],erupted:[],exit:null,rerouted:0};
 }
 // Fires that currently burn: hidden ones only after they erupted.
-export const activeFires=(scenario,state)=>scenario.fires.filter(f=>state.fireHealth[f.id]!==0&&(!f.hidden||state.erupted.includes(f.id)));
-
-export function extinguishFire(state,fire,seconds){
-  const strength=Math.max(0,(state.fireHealth[fire.id]??1)-seconds/2.4);
-  state.fireHealth[fire.id]=strength<1e-6?0:strength;
-  return state.fireHealth[fire.id]===0;
-}
+export const activeFires=(scenario,state)=>scenario.fires.filter(f=>!f.hidden||state.erupted.includes(f.id));
 export function fireDistance(fire,p){
   return Math.min(...fire.parts.map(c=>Math.max(0,Math.hypot(p.x-c.x,p.z-c.z)-c.r)));
 }
