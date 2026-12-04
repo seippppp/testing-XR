@@ -54,6 +54,7 @@ AFRAME.registerComponent('rescue-game',{
     }
 
     this.buildRoom();weatherBuilding($('authored').getObject3D('training-room'));this.buildEffects();this.buildSpray();this.buildMarkers();this.buildVRButtons();
+    this.buildAparStations();
     this.onModel();this.resetStart();this.updateUI();
     $('start-floor').addEventListener('change',()=>{if(this.state.phase==='ready'){this.resetStart();this.updateUI();}});
     $('difficulty').addEventListener('change',()=>{if(this.state.phase==='ready'){this.resetStart();this.updateUI();}});
@@ -64,7 +65,6 @@ AFRAME.registerComponent('rescue-game',{
     window.addEventListener('blur',()=>{this.keys.clear();this.setSpraying(false);if(this.state.phase==='playing')this.action('pause');});
     document.addEventListener('visibilitychange',()=>{if(document.hidden&&this.state.phase==='playing'){this.setSpraying(false);this.action('pause');}});
     this.aparWorld.addEventListener('click',()=>this.pickupApar());this.aparHitbox.addEventListener('click',()=>this.pickupApar());
-    this.buildAparStations();
     const sprayButton=$('spray-button');
     sprayButton.addEventListener('pointerdown',e=>{e.preventDefault();sprayButton.setPointerCapture(e.pointerId);this.setSpraying(true);});
     for(const event of ['pointerup','pointercancel','lostpointercapture'])sprayButton.addEventListener(event,()=>this.setSpraying(false));
