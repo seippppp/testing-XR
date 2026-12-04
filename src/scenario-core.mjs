@@ -116,10 +116,16 @@ export function planScenario({floor=1,level=1,random=Math.random,roomId=null}={}
 
 export function createState(){
   return {phase:'ready',health:100,elapsed:0,doorOpen:false,hints:0,aparHeld:false,aparCharge:APAR_CAPACITY,
-    known:[],erupted:[],exit:null,rerouted:0};
+    known:[],erupted:[],fireStrengths:{},exit:null,rerouted:0};
 }
 // Fires that currently burn: hidden ones only after they erupted.
-export const activeFires=(scenario,state)=>scenario.fires.filter(f=>!f.hidden||state.erupted.includes(f.id));
+export const activeFires=(scenario,state)=>scenario.fires.filter(f=>state.fireStrengths[f.id]!==0&&(!f.hidden||state.erupted.includes(f.id)));
+
+export function extinguishFire(state,fire,seconds){
+  const strength=Math.max(0,(state.fireStrengths[fire.id]??1)-seconds/2.4);
+  state.fireStrengths[fire.id]=strength<1e-6?0:strength;
+  return state.fireStrengths[fire.id]===0;
+}
 export function fireDistance(fire,p){
   return Math.min(...fire.parts.map(c=>Math.max(0,Math.hypot(p.x-c.x,p.z-c.z)-c.r)));
 }

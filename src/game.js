@@ -2,7 +2,7 @@ import {PowderJet} from './powder-jet.js';
 import {WorldWalk} from './world-walk.js';
 import {openDoorways} from './doorways.js';
 import {EXITS,evacuationRoute,reachedExit,exitsByDistance} from './building-map.mjs';
-import {LEVELS,createState as createEvacuationState,planScenario,activeFires,knownFires,applyFireDamage,updateProgress as advanceEvacuation} from './scenario-core.mjs';
+import {LEVELS,createState as createEvacuationState,planScenario,activeFires,knownFires,applyFireDamage,extinguishFire,updateProgress as advanceEvacuation} from './scenario-core.mjs';
 import {FloorGuide} from './floor-guide.js';
 import {Incident,plumes,weatherBuilding,trainingFlameMaterial,animateTrainingFlame} from './fire-incident.js';
 import {IncidentAudio} from './incident-audio.js';
@@ -42,7 +42,7 @@ AFRAME.registerComponent('rescue-game',{
   init(){
     this.state=createState();this.keys=new Set();this.loaded=false;this.doorAngle=0;this.effectTime=0;this.sprayHeld=false;this.sprayTime=0;this.gentle=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.rig=$('rig');this.eyes=$('eyes');this.environment=$('environment');
-    this.aparWorld=$('apar-model');this.aparHitbox=$('apar-hitbox');this.heldDesktop=$('apar-held-desktop');
+    this.aparWorld=$('apar-model');this.aparHitbox=$('apar-hitbox');this.heldDesktop=$('apar-held-desktop');this.aparStations=[];
     this.heldDesktop.addEventListener('model-loaded',()=>this.prepareHeldApar());
     if(this.heldDesktop.getObject3D('mesh'))this.prepareHeldApar();
     this.smoke=[];this.flames=[];this.currentHint='Saya Nara, pemandu virtual untuk latihan ini. Tekan Mulai untuk berlatih.';
@@ -150,10 +150,39 @@ AFRAME.registerComponent('rescue-game',{
     this.sprayHeld=Boolean(active&&this.state.phase==='playing'&&this.state.aparHeld&&this.state.aparCharge>0);
 
   },
+  loadAparStations(){
+    if(this.aparStations.length)return;
+    this.aparStations=levels.flatMap((y,floor)=>[1,-1].flatMap(side=>[
+      {x:-22,y,z:side*14.25},{x:29,y,z:side*(floor===0?28.35:28.65)}
+    ])).map(point=>{
+      const hitbox=document.createElement('a-box');
+      hitbox.setAttribute('position',`${point.x} ${point.y+.9} ${point.z}`);
+      hitbox.setAttribute('width','.55');hitbox.setAttribute('height','.85');hitbox.setAttribute('depth','.55');
+      hitbox.setAttribute('material','opacity: 0; transparent: true; depthWrite: false');
+      hitbox.addEventListener('click',()=>{if(this.nearbyApar()===point)this.pickupApar();});
+      $('authored').appendChild(hitbox);
+      return {point,hitbox};
+    });
+    this.aparWorld.addEventListener('model-loaded',({detail:{model}})=>{
+      for(const station of this.aparStations){
+        const {point}=station;
+        const prop=model.clone();
+        prop.position.set(point.x,point.y+.75,point.z);
+        $('authored').object3D.add(prop);
+        station.prop=prop;
+      }
+      $('apar-held-vr').setObject3D('mesh',model.clone());
+      this.heldDesktop.setObject3D('mesh',model.clone());
+      this.prepareHeldApar();
+      this.updateAparUI();
+    },{once:true});
+    this.aparWorld.setAttribute('gltf-model','url(assets/models/apar.glb)');
+  },
   nearbyApar(){
+    if(this.state.phase!=='playing'||(this.state.aparHeld&&this.state.aparCharge>0))return null;
     const p=this.position();
-    return !this.scenario&&this.state.phase==='playing'&&(!this.state.aparHeld||this.state.aparCharge<=0)
-      &&Math.abs(p.y-levels[0])<.75&&distance(p,APAR)<=2.1;
+    const points=this.scenario?.level===3?this.aparStations.map(station=>station.point):this.scenario?[]:[{...APAR,y:levels[0]}];
+    return points.find(point=>Math.abs(p.y-point.y)<.75&&distance(p,point)<=2.1);
   },
   pickupApar(){
     if(!this.nearbyApar())return;
@@ -179,9 +208,15 @@ AFRAME.registerComponent('rescue-game',{
       if(this.walkWorld.cast(this.jetOrigin,ray,dist)<dist-radius)return;
       closest=target;best=along;
     };
-    if(!this.state.fireExtinguished)consider('mission',FIRE,.64);
-    for(const target of this.incident.targets){
-      if(target.health>0)for(const p of target.aim)consider(target,p,.55);
+    if(this.scenario){
+      for(const fire of activeFires(this.scenario,this.state)){
+        for(const part of fire.parts)consider(fire,new T.Vector3(part.x,fire.y+.75,part.z),.72);
+      }
+    }else{
+      if(!this.state.fireExtinguished)consider('mission',FIRE,.64);
+      for(const target of this.incident.targets){
+        if(target.health>0)for(const p of target.aim)consider(target,p,.55);
+      }
     }
     return closest;
   },
@@ -191,6 +226,10 @@ AFRAME.registerComponent('rescue-game',{
     const canPickUp=!held||this.state.aparCharge<=0;
     const stocked=!this.scenario&&canPickUp;this.aparWorld.setAttribute('visible',stocked);this.aparHitbox.setAttribute('visible',stocked);
     this.aparWorld.classList.toggle('interactive',stocked);this.aparHitbox.classList.toggle('interactive',stocked);
+    for(const {prop,hitbox} of this.aparStations){
+      if(prop)prop.visible=this.scenario?.level>=2&&this.state.phase!=='ready';
+      hitbox.classList.toggle('interactive',this.scenario?.level===3&&active&&canPickUp);
+    }
     $('apar-held-desktop').setAttribute('visible',held&&!this.el.is('vr-mode'));
     $('apar-held-vr').setAttribute('visible',held&&this.el.is('vr-mode'));
     $('apar-status').hidden=!held||!active;
@@ -336,7 +375,7 @@ AFRAME.registerComponent('rescue-game',{
       if(this.state.phase==='complete')return 'Kamu tiba di pintu keluar latihan.';
       if(this.scenario.level===1)return 'Ikuti panah ke pintu keluar terdekat.';
       if(this.scenario.level===2)return 'Pilih jalur keluar sendiri dan jaga jarak dari api.';
-      return 'Menjauhlah dari api agar nyawa tidak berkurang.';
+      return 'Jaga jarak dari api. Kamu bisa mengambil APAR di dekat tangga atau di ujung koridor.';
     }
     if(this.position().y>.96)return 'Turun lewat tangga barat. Ikuti bordes dan putaran tangga sampai lantai satu.';
     if(!this.state.aparHeld)return 'Ambil APAR di dinding kanan kelas IF 104.';
@@ -409,6 +448,7 @@ AFRAME.registerComponent('rescue-game',{
       }
       if(this.scenario)this.state=createEvacuationState();
       else this.prepareAparIncident();
+      if(this.scenario?.level>=2)this.loadAparStations();
       this.state.phase='playing';this.helpUntil=0;this.refreshFires();this.gentle=$('gentle').checked;this.audioEnabled=$('audio-enabled').checked;this.setupAudio();this.say(this.scenario?this.missionHint():this.upperDrill?'Ikuti koridor ke barat. Di simpang belok kanan, lalu masuk tangga di kiri untuk turun.':'Alarm latihan berbunyi. Buka pintu kelas, tinggalkan barang, dan perhatikan jalur yang tersedia.');
     }else if(action==='restart'){
       this.setSpraying(false);this.state=createState();this.incident?.reset();this.powder.clear();this.warnedCollapse=false;this.turnHeld=false;this.resetStart();this.clearScenarioFires();this.guide.hide();this.doorAngle=0;this.effectTime=0;this.sprayTime=0;this.keys.clear();this.say('Saya Nara, karakter virtual untuk latihan ini. Tekan Mulai untuk memulai sesi baru.');
@@ -559,7 +599,14 @@ AFRAME.registerComponent('rescue-game',{
     if(active)this.powder.update(dt,emitting,this.jetOrigin,this.jetDirection,this.jetRange);
     else this.powder.mesh.visible=false;
     if(emitting){
-      if(target && target!=='mission')this.incident.setHealth(target,Math.max(0,target.health-used/2.4));
+      if(target && target!=='mission'){
+        if(this.scenario){
+          if(extinguishFire(this.state,target,used)){
+            this.refreshFires();
+            this.say('Api padam. Lanjutkan evakuasi.');
+          }
+        }else this.incident.setHealth(target,Math.max(0,target.health-used/2.4));
+      }
       const percent=Math.ceil(this.state.aparCharge/APAR_CAPACITY*100);
       if(percent!==this.lastAparPercent){this.lastAparPercent=percent;this.updateAparUI();}
     }
@@ -567,7 +614,7 @@ AFRAME.registerComponent('rescue-game',{
       this.setSpraying(false);this.say(this.missionHint());this.updateUI();
     }else if(emitting&&this.state.aparCharge<=0){
       this.setSpraying(false);
-      this.say('APAR habis. Kembali ke tempat APAR di kelas untuk mengisi ulang.');
+      this.say(this.scenario?'APAR habis. Isi ulang di salah satu tempat APAR.':'APAR habis. Kembali ke tempat APAR di kelas untuk mengisi ulang.');
       this.updateUI();
     }
     const strength=this.scenario?0:this.state.fireStrength;
