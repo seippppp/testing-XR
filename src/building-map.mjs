@@ -108,18 +108,21 @@ export const STAIRS={
 // Both staircases sit in the west wing. Flights start at |z| 16.8 on the lower
 // floor and arrive at |z| 19.5 on the upper floor, turning at a mid landing.
 export function stairLobby(stair,floor){return {x:-23.4,y:floorY(floor),z:18.15*STAIRS[stair].sign};}
-// The parking openings are at the ends of the west corridor.
-// On the motor side, go around the TV partition before crossing the opening.
+// The west motor exit goes around the TV partition. The IF 101 exit follows
+// the two diagonals of the selasar and ends beyond the parking-side steps.
 export const EXITS=[
   {id:'motor',label:'Parkiran Motor',point:{x:-24,y:-.045,z:36.4},via:[[-20.5,27],[-27.5,27],[-27.5,33],[-24,33]]},
-  {id:'mobil',label:'Parkiran Mobil',point:{x:-25,y:-.045,z:-36.4},via:[[-20.5,-27],[-25,-27],[-25,-35]]}
+  {id:'mobil',label:'Parkiran Mobil',point:{x:-25,y:-.045,z:-36.4},via:[[-20.5,-27],[-25,-27],[-25,-35]]},
+  {id:'motor-if101',label:'Parkiran Motor lewat Selasar IF 101',point:{x:34.77,y:.02,z:42.48},
+    via:[[30.91,27],[30.91,27.76],[34.02,27.76],[38.51,32.25],[38.51,35.74],[34.77,39.48],[34.77,41.22,.09]]}
 ];
 export function exitsByDistance(p){
   const distance=({point})=>Math.hypot(p.x-point.x,p.y-point.y,p.z-point.z);
   return [...EXITS].sort((a,b)=>distance(a)-distance(b));
 }
 export function reachedExit(p){
-  return EXITS.find(({point})=>Math.abs(p.x-point.x)<1&&Math.abs(p.z-point.z)<.85&&Math.abs(p.z)>=35.8&&Math.abs((p.y??point.y)-point.y)<.8);
+  return EXITS.find(({point})=>Math.abs(p.x-point.x)<1&&Math.abs(p.z-point.z)<.85&&
+    Math.abs(p.z)>=Math.abs(point.z)-.6&&Math.abs((p.y??point.y)-point.y)<.8);
 }
 
 // ---------------------------------------------------------------- graph
@@ -173,7 +176,7 @@ for(const [x,inner,glass,outer] of [[-10.78,INNER.n,29.84,CORRIDOR[2].n],[30.83,
 // Exits on floor 1.
 for(const exit of EXITS){
   const [first,...rest]=exit.via;
-  path([stop(1,...first),...rest.map(([x,z])=>at(1,x,z)),exit.point]);
+  path([stop(1,...first),...rest.map(waypoint=>at(1,...waypoint)),exit.point]);
   node(exit.point,{exit:exit.id});
 }
 // Rooms: spawn -> inside the door -> door -> corridor.

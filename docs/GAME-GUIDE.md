@@ -102,7 +102,7 @@ Plaza Supeno mengikuti tinggi asli TC dengan permukaan lantai sekitar Y 0,085. D
 
 ### Sisi IF 101
 
-Dari pintu oranye IF 101, ikuti ubin terakota di samping kelas. Selasar menyerong keluar, lurus sebentar, lalu menyerong kembali ke arah parkiran motor. Sudut kelas tetap siku-siku. Pelat lantai 2 dan 3 mengikuti bentuk selasar tanpa tambahan ruang atau dinding. **Jalur ini belum menjadi titik keluar latihan.** Berjalan sampai ke parkiran dari sini tidak mengakhiri skenario. Dua titik keluar latihan tetap di lokasi semula.
+Dari pintu oranye IF 101, ikuti ubin terakota di samping kelas. Selasar menyerong keluar, lurus sebentar, lalu menyerong kembali ke arah parkiran motor. **Pintu keluar ketiga ada di lingkaran hijau setelah anak tangga selasar.** Pada level 2, ikuti jalur alternatif yang ditunjukkan Nara jika rute ini ditutup.
 
 Di sisi lapangan, jalur paving menghubungkan selasar dengan tangga musola dan panggung. Tangga utama keduanya menghadap lapangan. Panggung juga memiliki tangga samping di arah musola. Denah dan foto menjadi acuan penempatan serta bentuk, dengan ukuran yang disesuaikan dengan model TC.
 

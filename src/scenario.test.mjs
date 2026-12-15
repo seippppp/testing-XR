@@ -328,7 +328,7 @@ test('floor 3 workstations cover all labs without overlapping and LP desks face 
   });
 });
 
-test('floor 3 desks leave door openings, spawns and both evacuation routes clear',()=>{
+test('floor 3 desks leave door openings, spawns and evacuation routes clear',()=>{
   // Besides the playable entrances, keep the passages into the partitioned
   // rooms clear. Endpoints below come from the TC walls and glass frames.
   const partitions={
@@ -417,7 +417,9 @@ test('office desks and chairs leave the door openings and walk to the hall clear
   }
 });
 
-test('the IF 101 passage to the motorcycle park does not complete evacuation drills',()=>{
+test('the IF 101 passage completes drills beyond the parking steps when its exit is available',()=>{
+  const exit=EXITS.find(e=>e.id==='motor-if101');
+  assert.equal(EXITS.length,3);
   for (const level of [1,2,3]) {
     const scenario=planScenario({floor:1,roomId:'IF_101',level,random:()=>.5});
     const state=createEvacuationState();
@@ -425,11 +427,17 @@ test('the IF 101 passage to the motorcycle park does not complete evacuation dri
     // Follow both diagonals and the short straight section around IF 101.
     for (const [x,z,y] of [[30.91,27.76,.21],[33.5,27.76,.21],[34.02,27.76,.21],
       [38.51,32.25,.21],[38.51,35.74,.21],[34.77,39.48,.21],
-      [34.77,41.22,.09],[34.77,42.48,.02],[32,42.48,.02]]) {
+      [34.77,41.22,.09],[34.77,42.48,4.33],[32,42.48,.02]]) {
       advanceEvacuation(scenario,state,{x,y,z});
       assert.equal(state.phase,'playing',`level ${level} at ${x},${z}`);
     }
-    advanceEvacuation(scenario,state,EXITS.find(e=>e.id===scenario.solution.exit).point);
+    assert.equal(scenario.nearest.exit,exit.id);
+    advanceEvacuation(scenario,state,exit.point);
+    if(level===2){
+      assert.equal(state.phase,'playing');
+      advanceEvacuation(scenario,state,EXITS.find(e=>e.id===scenario.solution.exit).point);
+    }
     assert.equal(state.phase,'complete');
+    assert.equal(state.exit,level===2?scenario.solution.exit:exit.id);
   }
 });
