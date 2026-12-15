@@ -1,4 +1,72 @@
+export const APAR_HINTS={
+  pickup:'Ambil APAR terdekat dengan Q atau laser di VR. Kita perlu memadamkan api yang menutup jalan.',
+  refill:'Isi APAR habis. Kembali ke dudukan APAR untuk mengambil tabung baru dengan tombol Q.',
+  clear:'Api menutup jalan. Bidik dasar api dari jarak aman, lalu tahan Spasi sampai padam.'
+};
+
+const routeDialogue=[
+  ['ambil-apar',[
+    APAR_HINTS.pickup,
+    'Cari tabung APAR di dinding koridor. Dekati dudukannya lalu tekan Q sebelum melanjutkan.',
+    'Siapkan APAR dulu. Ambil tabung dengan Q, lalu ikuti saya menuju jalur yang tertutup api.'
+  ]],
+  ['isi-apar',[
+    APAR_HINTS.refill,
+    'Tabungnya sudah kosong. Ambil APAR baru dengan Q sebelum kembali ke jalur yang terbakar.',
+    'Kita butuh APAR berisi untuk melanjutkan. Cari dudukan APAR di koridor lalu tekan Q.'
+  ]],
+  ['padamkan-jalur',[
+    APAR_HINTS.clear,
+    'Gunakan APAR untuk membuka jalur ini. Arahkan ke dasar api, lalu tahan Spasi atau trigger kanan di VR.',
+    'Kita lanjut setelah api padam. Dari jarak aman, arahkan APAR ke bagian dasar api dan semprot.'
+  ]],
+  ...['motor','mobil'].flatMap(exit=>{
+    const label=exit==='motor'?'Parkiran Motor':'Parkiran Mobil';
+    return [
+      ['parkiran-'+exit,[
+        `Ikuti saya menuju ${label}. Jaga jarak dari api.`,
+        `Tujuan kita ${label}. Tetap di jalur ini dan ikuti saya.`,
+        `Ayo, lanjut ke ${label}. Perhatikan arah yang saya tunjukkan.`,
+        `Saya akan memandu dari depan. Ikuti saya sampai ke ${label}.`,
+        `Perhatikan jalur di depan kita. Saya akan menuntun kamu ke ${label}.`
+      ]],
+      ...['utara','selatan'].map(stair=>[stair+'-'+exit,[
+        `Ikuti saya lewat tangga ${stair} menuju ${label}. Jaga jarak dari api.`,
+        `Kita turun lewat tangga ${stair}. Setelah itu, lanjut ke ${label}.`,
+        `Tujuan kita ${label}. Tetap bersama saya saat turun lewat tangga ${stair}.`,
+        `Ikuti saya ke tangga ${stair}. Sesampainya di bawah, kita menuju ${label}.`,
+        `Ayo, kita turun melalui tangga ${stair}. Pintu keluarnya menuju ${label}.`
+      ]])
+    ];
+  }),
+  ['jauhi-api',[
+    'Jauhi api dan kembali ke koridor yang masih bisa dilalui.',
+    'Kita perlu menjauh dari api. Kembali lewat koridor yang masih terbuka.',
+    'Berbaliklah jika ada api di depan. Cari koridor yang masih bisa dilewati.',
+    'Mundur perlahan dari area ini. Cari jalan lewat koridor yang tidak terkena api.',
+    'Jangan lanjut ke arah api. Kembali ke jalur yang masih terbuka.'
+  ]]
+];
+
+const repliesByHint=new Map(routeDialogue.map(([,lines])=>[lines[0],lines]));
+const detourDialogue=[
+  ['putar-motor','Jalan terdekat terbakar. Ikuti saya memutar menuju Parkiran Motor.'],
+  ['putar-mobil','Jalan terdekat terbakar. Ikuti saya memutar menuju Parkiran Mobil.']
+];
+
+export function nextNaraReply(hint,previous,detourExit){
+  const replies=repliesByHint.get(hint);
+  if(!replies)return hint;
+  const detour=detourDialogue.find(([file])=>file==='putar-'+detourExit);
+  const choices=detour?[detour[1],...replies]:replies;
+  return choices[(choices.indexOf(previous)+1)%choices.length];
+}
+
 export const narration = {
+  ...Object.fromEntries(detourDialogue.map(([file,line])=>[line,`nara-${file}.mp3`])),
+  ...Object.fromEntries(routeDialogue.flatMap(([file,lines])=>lines.map((line,index)=>[
+    line,`nara-${file}${index?`-${index+1}`:''}.mp3`
+  ]))),
   "APAR sudah di tangan. Dekati api dari jalur aman, arahkan ke dasar api, lalu tahan Spasi atau tombol Semprot.": "nara-6cd4f7cc.mp3",
   "Ada bagian plafon yang runtuh. Ikuti koridor menuju tangga barat.": "nara-9cd20d65.mp3",
   "Alarm latihan berbunyi. Buka pintu kelas, tinggalkan barang, dan perhatikan jalur yang tersedia.": "nara-901cd901.mp3",

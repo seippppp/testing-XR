@@ -1,4 +1,5 @@
 import {levels} from './floor-navigation.mjs';
+import {IF104_DOOR} from './building-map.mjs';
 
 // Waypoint graph for Nara's floor guide. The waypoints reuse the authored
 // prototype routes (classroom aisle, PATH corridors and the west staircase in
@@ -22,9 +23,9 @@ const at = (x, z, y = levels[0]) => ({x, y, z});
 
 // Floor 1: classroom IF 104, the corridor past the door and the alternate route.
 export const GOALS = {apar: at(8.65, 31.3), fire: at(11.7, 27), assembly: at(28, -21)};
-route([at(3.9, 37.4), at(3.9, 31.3), GOALS.apar]);
-route([at(3.9, 31.3), at(3.9, 29.5), at(3.9, 27), GOALS.fire]);
-route([at(3.9, 27), at(-20.5, 27), at(-20.5, 16.8), at(-20.5, -26.5), at(28, -26.5), GOALS.assembly]);
+route([at(IF104_DOOR.x, 37.4), at(IF104_DOOR.x, 31.3), GOALS.apar]);
+route([at(IF104_DOOR.x, 31.3), at(IF104_DOOR.x, IF104_DOOR.z), at(IF104_DOOR.x, 27), GOALS.fire]);
+route([at(IF104_DOOR.x, 27), at(-20.5, 27), at(-20.5, 16.8), at(-20.5, -26.5), at(28, -26.5), GOALS.assembly]);
 // Upper corridors and the two flights of the west staircase.
 for (const [i, y] of levels.entries()) {
   const p = (x, z, h = y) => at(x, z, h);

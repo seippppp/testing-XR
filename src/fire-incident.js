@@ -1,29 +1,59 @@
 import {levels} from './floor-navigation.mjs';
+import {ROOMS,project} from './building-map.mjs';
 
 const T=AFRAME.THREE;
 const damageMap=new T.TextureLoader().load('assets/surfaces/fire-damage.jpg');
 damageMap.wrapS=damageMap.wrapT=T.RepeatWrapping;
 const treated=new WeakSet();
 
+// One overhead mask per playable storey, packed into RGB. Leave the kiosk
+// finishes intact outside the burn radius and during the start menu.
+const size=256,span=96;
+const marks=new Uint8Array(size*size*4);
+const burnMap=new T.DataTexture(marks,size,size);
+burnMap.minFilter=burnMap.magFilter=T.LinearFilter;
+burnMap.needsUpdate=true;
+
+export function markFireSites(sites){
+  marks.fill(0);
+  const scale=size/span;
+  for(const {x,y,z,r=1.4} of sites){
+    const floor=levels.findIndex(level=>Math.abs(level-y)<1.6);
+    if(floor<0)continue;
+    const cx=x*scale+size/2,cz=z*scale+size/2,radius=(r+1.3)*scale;
+    for(let j=Math.max(0,Math.floor(cz-radius));j<Math.min(size,cz+radius);j++){
+      for(let i=Math.max(0,Math.floor(cx-radius));i<Math.min(size,cx+radius);i++){
+        const k=(j*size+i)*4+floor;
+        const weight=Math.max(0,1-Math.hypot(i+.5-cx,j+.5-cz)/radius);
+        marks[k]=Math.max(marks[k],Math.min(255,weight*420));
+      }
+    }
+  }
+  burnMap.needsUpdate=true;
+}
+
 export function weatherBuilding(root){
   root?.traverse(object=>{
     if(!object.isMesh)return;
     for(const material of [].concat(object.material)){
-      if(!material.isMeshStandardMaterial || material.userData.exteriorSoil || treated.has(material))continue;
+      if(!material.isMeshStandardMaterial || material.transparent || material.userData.exteriorSoil || treated.has(material))continue;
       treated.add(material);
       material.onBeforeCompile=shader=>{
         shader.uniforms.damageMap={value:damageMap};
+        shader.uniforms.burnMap={value:burnMap};
         shader.vertexShader='varying vec3 damagePos; varying vec3 damageNormal;\n'+shader.vertexShader.replace('#include <worldpos_vertex>',
           '#include <worldpos_vertex>\ndamagePos=(modelMatrix*vec4(transformed,1.)).xyz; damageNormal=mat3(modelMatrix)*normal;');
-        shader.fragmentShader='uniform sampler2D damageMap; varying vec3 damagePos; varying vec3 damageNormal;\n'+shader.fragmentShader.replace('#include <color_fragment>',
+        shader.fragmentShader='uniform sampler2D damageMap, burnMap; varying vec3 damagePos; varying vec3 damageNormal;\n'+shader.fragmentShader.replace('#include <color_fragment>',
           `#include <color_fragment>
+          vec3 marks=texture2D(burnMap,damagePos.xz/${span.toFixed(1)}+.5).rgb;
+          float coverage=damagePos.y<4.2?marks.r:damagePos.y<8.3?marks.g:damagePos.y<12.5?marks.b:0.;
           vec3 n=abs(normalize(damageNormal));
           vec2 uvBurn=n.y>max(n.x,n.z)?damagePos.xz:(n.x>n.z?damagePos.zy:damagePos.xy);
           vec3 scar=texture2D(damageMap,uvBurn*.19).rgb;
           float plume=texture2D(damageMap,uvBurn*vec2(.135,.052)+.37).r;
           float soot=smoothstep(.35,.7,scar.r*.53+plume*.47);
-          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.039,.031,.027)*( .65+scar.b),.82*soot);
-          diffuseColor.rgb*=1.-scar.g*.78;
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.039,.031,.027)*( .65+scar.b),.82*soot*coverage);
+          diffuseColor.rgb*=1.-scar.g*.78*coverage;
           `);
       };
       material.needsUpdate=true;
@@ -38,52 +68,153 @@ return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f
 `;
 const atlas=new T.TextureLoader().load('assets/surfaces/flame-atlas.png');
 atlas.generateMipmaps=false;atlas.minFilter=T.LinearFilter;
-export function trainingFlameMaterial(){
-  const map=atlas.clone();map.repeat.set(.2,.2);map.needsUpdate=true;
-  return new T.SpriteMaterial({map,transparent:true,depthWrite:false});
+export function setPlumeStrength(mesh,start,count,strength){
+  const attribute=mesh.geometry.attributes.strength;
+  attribute.array.fill(strength,start,start+count);
+  attribute.needsUpdate=true;
 }
-export function animateTrainingFlame(material,time){
-  const frame=Math.floor(time*20)%25;
-  material.map.offset.set((frame%5)/5,(4-Math.floor(frame/5))/5);
+
+export function buildingFireSites(world){
+  const sites=[];
+  const down=new T.Vector3(0,-1,0);
+  function place(x,y,z,r,h,normals){
+    const origin=new T.Vector3(x,y+.35,z);
+    const drop=world.cast(origin,down,.82);
+    if(drop>=.82)return false;
+    const site={x,y:origin.y-drop,z,r,h};
+    let wallDistance=1.15;
+    for(const [nx,nz] of normals){
+      const direction=new T.Vector3(nx,0,nz);
+      const low=world.cast(new T.Vector3(x,site.y+.65,z),direction,wallDistance);
+      if(low>=wallDistance)continue;
+      const high=world.cast(new T.Vector3(x,site.y+1.5,z),direction,wallDistance);
+      if(Math.abs(high-low)>.22 || high>=wallDistance)continue;
+      wallDistance=low;site.wall=[nx,nz];
+    }
+    if(site.wall){
+      site.x+=site.wall[0]*(wallDistance-.065);
+      site.z+=site.wall[1]*(wallDistance-.065);
+    }
+    const route=project(site)?.q;
+    // Leave the centerline and doorway approaches readable.
+    if(route&&Math.hypot(site.x-route.x,(site.y-route.y)*3,site.z-route.z)<r+.2)return false;
+    if(sites.some(p=>Math.hypot(p.x-site.x,p.y-site.y,p.z-site.z)<1.85))return false;
+    sites.push(site);
+    return true;
+  }
+
+  for(const [floor,y] of levels.entries()){
+    const outerEdge=floor===0?29.25:29.57;
+    for(const side of [-1,1]){
+      for(let x=-17;x<=31;x+=2.35){
+        if(!place(x,y,side*outerEdge,1.4,3.6,[[0,side]])){
+          place(x,y,side*(outerEdge+.65),1.35,3.45,[[0,-side]]);
+        }
+      }
+      for(let z=1.25;z<=25;z+=2.35)place(-22.4,y,side*z,1.35,3.5,[[-1,0]]);
+    }
+  }
+
+  for(const [i,room] of ROOMS.entries()){
+    const {x,y,z}=room.spawn;
+    const [, ,axis,side]=room.doors[0];
+    // Move sideways and deeper into the room so the fire stays off the exit path.
+    for(const offset of [1.95,-1.95]){
+      const lateral=i%2===0?offset:-offset;
+      const dx=axis==='x'?-side*.75:lateral,dz=axis==='z'?-side*.75:lateral;
+      const distance=Math.hypot(dx,dz);
+      const direction=new T.Vector3(dx/distance,0,dz/distance);
+      if(world.cast(new T.Vector3(x,y+1,z),direction,distance)<distance)continue;
+      if(place(x+dx,y,z+dz,1.3,3.2,[[1,0],[-1,0],[0,1],[0,-1]]))break;
+    }
+  }
+  return sites;
 }
+
 export function plumes(sites, smoke){
-  const offsets=[],sizes=[],seeds=[];
+  const offsets=[],sizes=[],seeds=[],surfaces=[],layers=[];
   for(const [i,p] of sites.entries()){
     const count=smoke?3:6;
+    const radius=p.r??1.25;
+    const height=p.h??2.7;
+    const [nx,nz]=p.wall??[0,0];
     for(let j=0;j<count;j++){
       const a=j*2.399+i;
-      offsets.push(p.x+Math.cos(a)*.75,p.y+(smoke?1.25:0),p.z+Math.sin(a)*.62);
-      sizes.push(smoke?2.7:2.1+.31*(j%3),smoke?2.3:1.9+.48*(j%4));seeds.push(i*.774+j*.431);
+      const onWall=!smoke&&p.wall&&j<4;
+      const onFloor=!smoke&&p.h&&j===5;
+      const spread=j===0?0:radius*.62;
+      const along=Math.cos(a)*spread;
+      const sideways=onWall||onFloor&&p.wall;
+      offsets.push(p.x+(sideways?nz*along-nx*(onFloor?.42:0):Math.cos(a)*spread-nx*.35),
+        p.y+(onFloor?.055:onWall&&j===3?.62:0),
+        p.z+(sideways?-nx*along-nz*(onFloor?.42:0):Math.sin(a)*spread-nz*.35));
+      const lowFlame=!smoke&&j>=4;
+      sizes.push(radius*(smoke?(p.indoor?3.35:2.85):onFloor?2.55:1.55+.24*(j%3)),
+        onFloor?radius*1.22:height*(smoke?.76:lowFlame?.42:onWall&&j>=2?1.29:.65+.16*(j%4)));
+      surfaces.push(sideways?nx:0,sideways?nz:0);
+      layers.push(onFloor||smoke&&j===0?1:0);
+      seeds.push(i*.774+j*.431);
     }
   }
   const geometry=new T.InstancedBufferGeometry().copy(new T.PlaneGeometry(1,1));
   geometry.setAttribute('anchor',new T.InstancedBufferAttribute(new Float32Array(offsets),3));
   geometry.setAttribute('extent',new T.InstancedBufferAttribute(new Float32Array(sizes),2));
   geometry.setAttribute('seed',new T.InstancedBufferAttribute(new Float32Array(seeds),1));
+  geometry.setAttribute('surface',new T.InstancedBufferAttribute(new Float32Array(surfaces),2));
+  geometry.setAttribute('lowLayer',new T.InstancedBufferAttribute(new Float32Array(layers),1));
   geometry.instanceCount=seeds.length;
   geometry.setAttribute('strength',new T.InstancedBufferAttribute(new Float32Array(seeds.length).fill(1),1));
-  const material=new T.ShaderMaterial({uniforms:{time:{value:0},atlas:{value:atlas}},transparent:true,depthWrite:false,
-    vertexShader:`attribute float strength;attribute vec3 anchor;attribute vec2 extent;attribute float seed;
+  const material=new T.ShaderMaterial({
+    uniforms:{...T.UniformsUtils.clone(T.UniformsLib.fog),time:{value:0},atlas:{value:atlas}},
+    transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,fog:true,
+    vertexShader:`#include <fog_pars_vertex>
+      attribute float strength;attribute vec3 anchor;attribute vec2 extent;attribute float seed;attribute vec2 surface;attribute float lowLayer;
       uniform float time;varying vec2 st;varying float phase;varying float fade;
-      void main(){st=uv;phase=seed;float age=fract(time*.17+seed);
+      void main(){st=uv;phase=seed;float age=fract(time*(.19+fract(seed*.37)*.085)+seed);
       vec3 center=anchor;vec2 scale=extent;fade=1.;
-      ${smoke?'center.y+=age*1.9;center.x+=age*.55;scale*=.75+age*.55;fade=sin(age*3.14159);':''}
-      scale*=sqrt(strength);fade*=strength;
-      vec4 eye=modelViewMatrix*vec4(center,1.);
-      eye.xy+=vec2(position.x,position.y+.5)*scale;
-      gl_Position=projectionMatrix*eye;}`,
-    fragmentShader:`uniform sampler2D atlas;uniform float time;varying vec2 st;varying float phase;varying float fade;${noise}
+      float size=sqrt(strength);
+      ${smoke?`vec2 drift=vec2(cos(seed*4.7),sin(seed*4.7));
+      center.xz+=drift*age*1.65*size;
+      center.y+=mix(.85+age*3.1,.55+age*1.45,lowLayer)*size;
+      scale*=.58+age*.76;fade=smoothstep(0.,.16,age)*(1.-smoothstep(.52,1.,age));`:
+      'scale.y*=.88+.13*sin(time*(4.+fract(seed)*2.6)+seed*9.);'}
+      scale*=size;fade*=size;
+      vec4 mvPosition=modelViewMatrix*vec4(center,1.);
+      vec3 upright=normalize(modelViewMatrix[1].xyz);
+      vec3 right=normalize(cross(upright,vec3(0.,0.,1.))+vec3(.0001,0.,0.));
+      if(dot(surface,surface)>.5)right=(modelViewMatrix*vec4(surface.y,0.,-surface.x,0.)).xyz;
+      float centerY=position.y+${smoke?'0.':'.5'};
+      ${smoke?'':`if(lowLayer>.5){
+        vec2 normal=dot(surface,surface)>.5?surface:vec2(sin(seed),cos(seed));
+        right=(modelViewMatrix*vec4(normal.y,0.,-normal.x,0.)).xyz;
+        upright=-(modelViewMatrix*vec4(normal.x,0.,normal.y,0.)).xyz;
+        centerY=position.y;
+      }`}
+      mvPosition.xyz+=right*position.x*scale.x+upright*centerY*scale.y;
+      gl_Position=projectionMatrix*mvPosition;
+      #include <fog_vertex>
+      }`,
+    fragmentShader:`#include <fog_pars_fragment>
+      uniform sampler2D atlas;uniform float time;varying vec2 st;varying float phase;varying float fade;${noise}
       void main(){vec2 p=st;float t=time;
-      float turbulence=.65*noise2(p*vec2(4.,5.)+vec2(phase,-t*1.7))+.35*noise2(p*11.+vec2(phase,-t*2.6));
-      ${smoke?`float d=length((p-.5)*2.);float a=(1.-smoothstep(.18,1.,d+(turbulence-.5)*.55))*.42*fade;
-      gl_FragColor=vec4(mix(vec3(.075,.066,.058),vec3(.29,.27,.24),turbulence),a);`:
-      `float frame=mod(floor(t*20.+phase*13.),25.);
+      ${smoke?`vec2 uv=(p-.5)*2.;
+      float swirl=noise2(uv*2.4+vec2(phase*7.,-t*.37));
+      float detail=noise2(uv*5.7+vec2(t*.18,phase*12.));
+      float density=1.-smoothstep(.22,1.,length(uv*vec2(1.,.89))+(swirl-.46)*.62+(detail-.5)*.31);
+      float a=density*mix(.42,.84,swirl)*fade;
+      gl_FragColor=vec4(mix(vec3(.017,.015,.016),vec3(.155,.132,.12),swirl*.73+detail*.27),a);`:
+      `float frame=mod(floor(t*(16.+fract(phase)*8.)+phase*13.),25.);
       vec2 cell=vec2(mod(frame,5.),4.-floor(frame/5.));
-      vec2 coord=vec2(fract(phase)>.5?1.-st.x:st.x,st.y);
+      float curl=noise2(vec2(st.y*5.+phase*8.,t*2.1-st.y*3.))-.5;
+      float x=(st.x-.5)*(1.+st.y*.3)+.5+curl*st.y*.31;
+      vec2 coord=vec2(fract(phase)>.5?1.-x:x,st.y);
       vec4 fire=texture2D(atlas,(cell+clamp(coord,.005,.995))/5.);
-      gl_FragColor=vec4(fire.rgb,fire.a*fade);`}
-      if(gl_FragColor.a<.018)discard;}`});
-  const mesh=new T.Mesh(geometry,material);mesh.frustumCulled=false;mesh.renderOrder=smoke?3:2;
+      float edge=smoothstep(0.,.1,coord.x)*(1.-smoothstep(.9,1.,coord.x));
+      gl_FragColor=vec4(min(fire.rgb*vec3(1.16,.94+fract(phase)*.22,.91),1.),fire.a*fade*edge);`}
+      if(gl_FragColor.a<.018)discard;
+      #include <fog_fragment>
+      }`});
+  const mesh=new T.Mesh(geometry,material);mesh.frustumCulled=false;mesh.renderOrder=smoke?4:3;
   return mesh;
 }
 
@@ -193,10 +324,7 @@ export class Incident {
   }
   setHealth(target,health){
     target.health=health;
-    for(const [mesh,start,count] of target.layers){
-      const a=mesh.geometry.attributes.strength;a.array.fill(health,start,start+count);a.needsUpdate=true;
-    }
-
+    for(const [mesh,start,count] of target.layers)setPlumeStrength(mesh,start,count,health);
   }
   reset(){
     for(const t of this.targets||[])this.setHealth(t,1);

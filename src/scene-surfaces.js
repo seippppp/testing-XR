@@ -1,7 +1,32 @@
 const T = AFRAME.THREE;
 const loader = new T.TextureLoader();
 
-export function scannedSurface(asset, metres, roughness, relief) {
+function makeMatte(material) {
+  material.roughness = 1;
+  material.roughnessMap = null;
+  material.metalness = 0;
+  material.metalnessMap = null;
+  material.envMapIntensity = .12;
+  material.needsUpdate = true;
+  return material;
+}
+
+export function matteBuildingSurfaces(root) {
+  const updated = new Set();
+  root.traverse(mesh => {
+    if (!mesh.isMesh) return;
+    for (const material of [].concat(mesh.material)) {
+      // Match IF-Kiosk's transparent MTL panes without masking objects behind them.
+      if (material.transparent) material.depthWrite = false;
+      if (!material.isMeshStandardMaterial || updated.has(material) ||
+          !/^(Tembok|Lantai|Tangga|Pillar|Biru_TC|Plaspen)(\.|$)|^Terrazzo skirting$/i.test(material.name)) continue;
+      makeMatte(material);
+      updated.add(material);
+    }
+  });
+}
+
+export function scannedSurface(asset, metres, roughness, relief, matte = false) {
   function texture(kind, color = false) {
     const map = loader.load('assets/surfaces/' + asset + '_' + kind + '.jpg');
     map.wrapS = map.wrapT = T.RepeatWrapping;
@@ -10,11 +35,11 @@ export function scannedSurface(asset, metres, roughness, relief) {
     return map;
   }
   const material = new T.MeshStandardMaterial({
-    map: texture('diff', true), normalMap: texture('nor_gl'), roughnessMap: texture('rough'),
+    map: texture('diff', true), normalMap: texture('nor_gl'), roughnessMap: matte ? null : texture('rough'),
     roughness, normalScale: new T.Vector2(relief, relief)
   });
   material.userData.metres = metres;
-  return material;
+  return matte ? makeMatte(material) : material;
 }
 
 export function mapSurface(geometry, metres) {
@@ -37,25 +62,4 @@ export function setDaylight(scene) {
     scene.background = texture;
     scene.backgroundIntensity = .65;
   });
-}
-
-export function softSprite(smoke) {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 128;
-  const ctx = canvas.getContext('2d');
-  for (let i = 0; i < 13; i++) {
-    const t = i / 12;
-    const x = 64 + Math.sin(i * 2.4) * (smoke ? 20 : 15 * (1-t));
-    const y = smoke ? 64 + Math.cos(i * 2.4) * 15 : 100 - 78*t;
-    const radius = smoke ? 36 : 28-19*t;
-    const g = ctx.createRadialGradient(x,y,0,x,y,radius);
-    g.addColorStop(0,smoke ? 'rgba(73,68,64,.50)' : 'rgba(255,225,150,.92)');
-    g.addColorStop(.48,smoke ? 'rgba(93,88,80,.32)' : 'rgba(255,120,24,.70)');
-    g.addColorStop(1,smoke ? 'rgba(110,100,90,0)' : 'rgba(230,52,10,0)');
-    ctx.fillStyle=g; ctx.fillRect(x-radius,y-radius,radius*2,radius*2);
-  }
-  const map = new T.CanvasTexture(canvas);
-  map.colorSpace = T.SRGBColorSpace;
-  return new T.SpriteMaterial({map, depthWrite:false, transparent:true,
-    blending: smoke ? T.NormalBlending : T.AdditiveBlending});
 }

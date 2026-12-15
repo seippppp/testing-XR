@@ -1,4 +1,4 @@
-// Walking surface height of each storey in the centered floor-1 frame.
+// Walking surface height of each playable storey in the centered TC frame.
 // Movement itself follows the model geometry (world-walk.js); routes live in building-map.mjs.
 export const levels = [.21, 4.33, 8.46];
 export function floorNumber(y) {

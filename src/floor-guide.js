@@ -1,15 +1,16 @@
 import {guideRoute} from './guide-route.mjs';
 const T=AFRAME.THREE;
-const SPACING=.7,CAPACITY=600,STEP_RADIUS=.75;
+const SPACING=.9,CAPACITY=600,STEP_RADIUS=.75,GUIDE_HEIGHT=1.1;
 
-// Glowing chevrons on the floor that point along Nara's current direction.
-// Each chevron disappears once the player steps on it (or walks past it).
+// Each chevron floats horizontally above its route sample, including on stairs.
 export class FloorGuide{
   constructor(parent,walkWorld){
     this.walkWorld=walkWorld;
     const shape=new T.Shape([[0,.2],[.3,-.06],[.3,-.2],[0,.06],[-.3,-.2],[-.3,-.06]].map(([x,y])=>new T.Vector2(x,y)));
-    const geometry=new T.ShapeGeometry(shape);geometry.rotateX(-Math.PI/2);
-    const material=new T.MeshBasicMaterial({color:'#ffffff',transparent:true,opacity:.9,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2,toneMapped:false});
+    // The shallow edge keeps the horizontal arrow visible when viewed head-on.
+    const geometry=new T.ExtrudeGeometry(shape,{depth:.07,bevelEnabled:false});
+    geometry.translate(0,0,-.035).rotateX(-Math.PI/2);
+    const material=new T.MeshBasicMaterial({color:'#ffffff',side:T.DoubleSide,toneMapped:false});
     this.mesh=new T.InstancedMesh(geometry,material,CAPACITY);
     this.mesh.frustumCulled=false;this.mesh.renderOrder=5;this.mesh.count=0;
     this.color=new T.Color();this.matrix=new T.Matrix4();this.quaternion=new T.Quaternion();this.up=new T.Vector3(0,1,0);
@@ -20,8 +21,8 @@ export class FloorGuide{
   // Rebuild the arrows from the player's position towards the goal ('apar', 'fire', 'assembly').
   show(player,goal,points=goal?guideRoute(player,goal):[]){
     this.goal=goal;this.samples=[];this.consumed=-1;
-    // First arrow one metre ahead, then evenly spaced along the whole polyline.
-    let travelled=0,nextAt=1;
+    // Leave room for the first chevron to sit in the player's forward view.
+    let travelled=0,nextAt=1.4;
     for(let i=1;i<points.length&&this.samples.length<CAPACITY;i++){
       const a=points[i-1],b=points[i],length=Math.hypot(b.x-a.x,b.z-a.z);
       if(length<.01)continue;
@@ -40,7 +41,7 @@ export class FloorGuide{
   place(i,scale){
     const s=this.samples[i];
     this.quaternion.setFromAxisAngle(this.up,s.yaw);
-    this.matrix.compose(new T.Vector3(s.x,s.y+.03,s.z),this.quaternion,new T.Vector3(scale,scale,scale));
+    this.matrix.compose(new T.Vector3(s.x,s.y+GUIDE_HEIGHT,s.z),this.quaternion,new T.Vector3(scale,scale,scale));
     this.mesh.setMatrixAt(i,this.matrix);
   }
   // Returns the distance to the nearest remaining arrow (Infinity when none remain).
@@ -57,8 +58,8 @@ export class FloorGuide{
     }
     // A soft wave runs along the arrows in the walking direction.
     for(let i=this.consumed+1;i<this.samples.length;i++){
-      const wave=gentle?1:.55+.45*Math.max(0,Math.sin((i-this.consumed)*.55-time*4.5));
-      this.mesh.setColorAt(i,this.color.setRGB(.25*wave+.1,.95*wave+.05,.55*wave+.08));
+      const wave=gentle?1:.75+.25*Math.max(0,Math.sin((i-this.consumed)*.55-time*4.5));
+      this.mesh.setColorAt(i,this.color.setRGB(.17*wave+.1,.95*wave+.05,.43*wave+.1));
     }
     if(this.mesh.instanceColor)this.mesh.instanceColor.needsUpdate=true;
     return this.consumed>=this.samples.length-1?Infinity:nearest;

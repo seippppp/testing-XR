@@ -2,6 +2,17 @@
 
 Pembaruan 1 November 2026: halaman utama kini merupakan prototipe latihan first person. Untuk viewer model yang dijelaskan di bawah, buka `http://localhost:8080/model-viewer.html`. Lihat [panduan game](GAME-GUIDE.md) untuk status fitur terbaru; batas kesiapan di bawah menggambarkan paket aset referensi, bukan seluruh fitur prototipe game.
 
+## Gedung di scene latihan
+
+Scene dan pilihan **Gedung lengkap** di `model-viewer.html` memuat `assets/models/if-building.glb`. Pada 14 Desember 2026, kedua file sumber gedung utuh di folder lokal `assets/source/if-kiosk/` cocok byte demi byte dengan [model XThinct/IF-Kiosk pada commit 8b3f061](https://github.com/XThinct/IF-Kiosk/tree/8b3f06126f90fdf03bde9d048971b365a72bcfdc/frontend/public/models).
+
+| Sumber | ID blob Git |
+|---|---|
+| `TC.obj` | `e3aac795bffcce1ddf65e1c795684903c3a2060e` |
+| `TC.mtl` | `7138a853d50a84e3c469ee3562a43acfd402fcb5` |
+
+File OBJ terpisah untuk lantai 1–3 berbeda antarversi, termasuk pengelompokan IF 110 dan akses SPMB. Viewer tetap menyediakan ekspor per lantai dari paket awal. Riwayat konversi di `commit.txt` dan manifest merujuk ke sumber awal tersebut. Saat meninjau bentuk gedung untuk latihan, gunakan **Gedung lengkap**. Lihat [panduan game](GAME-GUIDE.md) untuk penyesuaian interaksi.
+
 ## Hasil yang disiapkan
 
 - `blender/nara-if-building.blend`: sumber Blender yang dapat diedit. Collection `TC` menampilkan gedung lengkap; `Lantai 1` sampai `Lantai 4` menyimpan model lantai terpisah. Aktifkan collection lantai melalui Outliner bila diperlukan. Jangan tampilkan TC dan lantai sekaligus karena permukaannya bertumpuk.
@@ -34,7 +45,7 @@ npm install
 npm start
 ```
 
-Buka http://localhost:8080. Geser model untuk memutar, gunakan scroll atau cubit untuk zoom, pilih lantai, atau atur ulang sudut pandang. Dependensi A-Frame 1.7.1 disimpan lokal sehingga pratinjau tidak memerlukan CDN saat berjalan. Mode VR memperlihatkan model meja, bukan navigasi evakuasi di dalam gedung. Tombol VR tidak membuktikan kompatibilitas perangkat.
+Buka http://localhost:8080/model-viewer.html. Geser model untuk memutar, gunakan scroll atau cubit untuk zoom, pilih lantai, atau atur ulang sudut pandang. Dependensi A-Frame 1.7.1 disimpan lokal sehingga pratinjau tidak memerlukan CDN saat berjalan. Mode VR memperlihatkan model meja, bukan navigasi evakuasi di dalam gedung. Tombol VR tidak membuktikan kompatibilitas perangkat.
 
 Untuk headset, layani folder proyek melalui HTTPS yang dapat diakses headset. Server `npm start` hanya untuk pengembangan lokal di komputer. Dukungan headset, controller, kenyamanan, serta target 72 Hz masih harus diuji langsung sesuai README.
 

@@ -1,14 +1,15 @@
 import {levels} from './floor-navigation.mjs';
 
-// Evacuation map of the three-storey building in the centered floor-1 frame.
-// Coordinates come from probing the reference GLBs (door leaves, corridors,
+// Evacuation routes on levels 1–3 of the centered IF-Kiosk TC model.
+// Coordinates come from probing the reference geometry (door leaves, corridors,
 // both west staircases). These are training routes, not approved evacuation routes.
 
 // Door leaves that are removed at runtime so every listed room can be left on
-// foot: [x, z, wall normal axis, width] per floor. IF 104 keeps its authored door.
+// foot: [x, z, wall normal axis, width] per floor. IF 104 has an interactive glass door.
+export const IF104_DOOR={x:4.336,z:29.82,width:1.29,height:2.265};
 export const DOORWAYS={
   1:[[30.91,29.83,'z',1.87],[19.73,29.83,'z',1.87],[15.51,29.83,'z',1.88],[0.12,29.83,'z',1.87],[-11.05,29.83,'z',1.87],[-22.95,13.24,'x',1.88],[-22.96,1.92,'x',1.88],[-22.96,-2.12,'x',2.61],[-22.96,-13.29,'x',1.87],[0.05,-29.99,'z',1.88],[15.36,-29.84,'z',1.87],[19.58,-29.84,'z',1.88],[30.75,-29.84,'z',1.88]],
-  2:[[-22.92,2.01,'x',2.72],[-22.92,-13.31,'x',2.72],[29.79,35.45,'z',1.1],[25.98,33.21,'z',1.09],[28.58,35.45,'z',1.1],[24.65,33.21,'z',1.1],[22.1,35.44,'z',1.1],[18.27,33.21,'z',1.09],[20.89,35.44,'z',1.1],[16.95,33.21,'z',1.09],[14.4,35.44,'z',1.09],[10.55,33.21,'z',1.09],[13.19,35.44,'z',1.1],[9.24,33.21,'z',1.1],[6.71,35.44,'z',1.1],[2.87,33.21,'z',1.1],[2.9,35.44,'z',1.1],[1.54,33.21,'z',1.09],[1.25,35.44,'z',1.09],[-6.53,35.44,'z',1.1],[-5.95,30.39,'x',0.85],[1.5,-33.23,'z',1.09],[-0.57,-35.47,'z',1.04],[8.93,-33.23,'z',1.1],[6.55,-35.48,'z',1.09],[10.49,-33.23,'z',1.09],[13.03,-35.47,'z',1.1],[16.9,-33.23,'z',1.1],[14.26,-35.47,'z',1.09],[18.17,-33.23,'z',1.1],[20.72,-35.47,'z',1.1],[24.58,-33.23,'z',1.1],[21.95,-35.47,'z',1.1],[28.45,-33.23,'z',1.09],[28.39,-35.47,'z',1.1],[29.62,-35.47,'z',1.1],[-3.64,-29.78,'z',3.74],[30.78,-29.78,'z',3.34],[-10.78,29.84,'z',3.75],[30.83,29.84,'z',2.91],[-22.92,13.22,'x',2.72]],
+  2:[[-22.92,2.01,'x',2.72],[-22.92,-13.31,'x',2.72],[29.79,35.45,'z',1.1],[25.98,33.21,'z',1.09],[28.58,35.45,'z',1.1],[24.65,33.21,'z',1.1],[22.1,35.44,'z',1.1],[18.27,33.21,'z',1.09],[20.89,35.44,'z',1.1],[16.95,33.21,'z',1.09],[14.4,35.44,'z',1.09],[10.55,33.21,'z',1.09],[13.19,35.44,'z',1.1],[9.24,33.21,'z',1.1],[6.71,35.44,'z',1.1],[2.87,33.21,'z',1.1],[2.9,35.44,'z',1.1],[1.54,33.21,'z',1.09],[1.25,35.44,'z',1.09],[-6.53,35.44,'z',1.1],[-5.95,30.39,'x',0.85],[1.5,-33.23,'z',1.09],[-0.57,-35.47,'z',1.04],[8.93,-33.23,'z',1.1],[2.785,-35.49,'z',1.1],[6.55,-35.48,'z',1.09],[10.49,-33.23,'z',1.09],[13.03,-35.47,'z',1.1],[16.9,-33.23,'z',1.1],[14.26,-35.47,'z',1.09],[18.17,-33.23,'z',1.1],[20.72,-35.47,'z',1.1],[24.58,-33.23,'z',1.1],[21.95,-35.47,'z',1.1],[28.45,-33.23,'z',1.09],[28.39,-35.47,'z',1.1],[29.62,-35.47,'z',1.1],[-3.64,-29.78,'z',3.74],[30.945,-29.78,'z',3.34],[-10.78,29.84,'z',3.75],[30.83,29.84,'z',2.91],[-22.92,13.22,'x',2.72]],
   3:[[15.35,-29.84,'z',1.87],[-22.96,-13.3,'x',1.88],[19.66,29.81,'z',1.88],[15.45,29.81,'z',1.87],[-22.93,13.23,'x',1.87],[4.13,29.81,'z',1.87],[-11.08,29.81,'z',1.88],[3.99,-29.84,'z',1.88],[-11.23,-29.84,'z',1.88],[-22.95,1.92,'x',2.61],[30.73,-29.88,'z',1.88],[30.8,29.81,'z',1.87]]
 };
 
@@ -19,11 +20,12 @@ export const ROOMS=[
   {floor:1,id:'IF_101',doors:[[30.91,29.83,'z',-1]]},
   {floor:1,id:'IF_102',doors:[[19.73,29.83,'z',-1]]},
   {floor:1,id:'IF_103',doors:[[15.51,29.83,'z',-1]]},
+  {floor:1,id:'IF_104',doors:[[IF104_DOOR.x,IF104_DOOR.z,'z',-1]],authored:true},
   {floor:1,id:'IF_105',doors:[[0.12,29.83,'z',-1],[-11.05,29.83,'z',-1]]},
   {floor:1,id:'IF_106',doors:[[-22.95,13.24,'x',1]]},
   {floor:1,id:'IF_107',doors:[[-22.96,1.92,'x',1],[-22.96,-2.12,'x',1]]},
   {floor:1,id:'IF_108',doors:[[-22.96,-13.29,'x',1]]},
-  {floor:1,id:'IF_109',doors:[[0.05,-29.99,'z',1]]},
+  {floor:1,id:'IF_110',doors:[[0.05,-29.99,'z',1]]},
   {floor:1,id:'IF_111',doors:[[15.36,-29.84,'z',1]]},
   {floor:1,id:'IF_112',doors:[[19.58,-29.84,'z',1]]},
   {floor:1,id:'IF_113',doors:[[30.75,-29.84,'z',1]]},
@@ -72,13 +74,12 @@ export const ROOMS=[
   {floor:3,id:'PKT',doors:[[30.73,-29.88,'z',1]]},
   {floor:3,id:'RPL',doors:[[30.8,29.81,'z',-1]]},
 ];
-ROOMS.splice(3,0,{floor:1,id:'IF_104',doors:[[3.9,29.5,'z',-1]],authored:true});
 
 export const roomLabel=id=>id.replace(/_/g,' ');
 export const floorY=floor=>levels[floor-1];
 // Where the player stands at the start: inside the room, facing its first door.
 export function roomSpawn(room){
-  if(room.authored)return {x:3.9,y:levels[0],z:37.4,yaw:0};
+  if(room.authored)return {x:IF104_DOOR.x,y:levels[0],z:37.4,yaw:0};
   const [x,z,axis,side]=room.doors[0],depth=room.floor===2?2.2:3.4;
   const p=axis==='z'?{x,z:z-side*depth}:{x:x-side*depth,z};
   // A-Frame yaw 0 looks towards -z.
@@ -86,8 +87,13 @@ export function roomSpawn(room){
   return {...p,y:floorY(room.floor),yaw};
 }
 export function doorwayBox(floor,[x,z,axis,width]){
-  const y=floorY(floor),half=width/2+.06,deep=.35;
-  return axis==='z'?{x0:x-half,x1:x+half,z0:z-deep,z1:z+deep,y0:y-.15,y1:y+2.85}:{x0:x-deep,x1:x+deep,z0:z-half,z1:z+half,y0:y-.15,y1:y+2.85};
+  // The frame widths include the jambs. Leave clearance for the slight
+  // offsets between the complete TC mesh and the standalone floor models.
+  const y=floorY(floor),office=width<1.2,passage=floor===2&&axis==='z'&&width>2.9;
+  const half=office ? width/2-.035 : passage ? .86 : .78;
+  const deep=.16;
+  const top=y+(office ? 2.81 : passage ? 2.7 : 2.45);
+  return axis==='z'?{x0:x-half,x1:x+half,z0:z-deep,z1:z+deep,y0:y-.15,y1:top}:{x0:x-deep,x1:x+deep,z0:z-half,z1:z+half,y0:y-.15,y1:top};
 }
 
 // Corridor centre lines. Floor 1 opens to the courtyard; floors 2 and 3 have a
@@ -115,8 +121,6 @@ export function exitsByDistance(p){
 export function reachedExit(p){
   return EXITS.find(({point})=>Math.abs(p.x-point.x)<1&&Math.abs(p.z-point.z)<.85&&Math.abs(p.z)>=35.8&&Math.abs((p.y??point.y)-point.y)<.8);
 }
-// The courtyard basin is closed in the drill: the trees around it are burning.
-export const COURTYARD={x0:-15.8,x1:30.8,z0:-23.4,z1:23.4};
 
 // ---------------------------------------------------------------- graph
 const nodes=new Map(),edges=new Map();
@@ -150,7 +154,7 @@ export function segment(p,a,b){
 for(const floor of [1,2,3]){
   const c=CORRIDOR[floor];
   line(floor,[c.w,c.n],[c.east,c.n],'utara');line(floor,[c.w,c.s],[c.w,c.n],'barat');line(floor,[c.w,c.s],[c.east,c.s],'selatan');
-  if(floor===2){line(2,[-10.78,INNER.n],[30.83,INNER.n],'dalam utara');line(2,[-3.64,INNER.s],[30.78,INNER.s],'dalam selatan');}
+  if(floor===2){line(2,[-10.78,INNER.n],[30.83,INNER.n],'dalam utara');line(2,[-3.64,INNER.s],[30.945,INNER.s],'dalam selatan');}
 }
 // Staircases: flight i joins floor i and floor i+1.
 for(const stair of Object.values(STAIRS)){
@@ -164,7 +168,7 @@ for(const stair of Object.values(STAIRS)){
   path([{x:-24,y:floorY(2),z:16.8*s},{x:-24,y:floorY(2),z:19.5*s}],{stair:stair.id});
 }
 // Floor 2 glass doors between the outer and inner corridors.
-for(const [x,inner,glass,outer] of [[-10.78,INNER.n,29.84,CORRIDOR[2].n],[30.83,INNER.n,29.84,CORRIDOR[2].n],[-3.64,INNER.s,-29.78,CORRIDOR[2].s],[30.78,INNER.s,-29.78,CORRIDOR[2].s]])
+for(const [x,inner,glass,outer] of [[-10.78,INNER.n,29.84,CORRIDOR[2].n],[30.83,INNER.n,29.84,CORRIDOR[2].n],[-3.64,INNER.s,-29.78,CORRIDOR[2].s],[30.945,INNER.s,-29.78,CORRIDOR[2].s]])
   path([stop(2,x,inner),at(2,x,glass),stop(2,x,outer)]);
 // Exits on floor 1.
 for(const exit of EXITS){
@@ -175,13 +179,18 @@ for(const exit of EXITS){
 // Rooms: spawn -> inside the door -> door -> corridor.
 for(const room of ROOMS){
   const spawn=roomSpawn(room);room.spawn=spawn;
+  // In both LPs, follow the clear side aisle between the two doors.
+  // A straight line to the far door would pass through the computer rows.
+  const aisle=room.id.startsWith('LP_')?at(room.floor,spawn.x,Math.sign(spawn.z)*30.82):null;
+  if(aisle)link(spawn,aisle,{room:room.id});
   for(const [x,z,axis,side] of room.doors){
     const along=(d)=>axis==='z'?at(room.floor,x,z+side*d):at(room.floor,x+side*d,z);
     const inner=room.floor===2&&axis==='z'&&Math.abs(z)>32;
     const corridorZ=inner?(z>0?INNER.n:INNER.s):(z>0?CORRIDOR[room.floor].n:CORRIDOR[room.floor].s);
     const join=axis==='z'?stop(room.floor,x,corridorZ):stop(room.floor,CORRIDOR[room.floor].w,z);
     const out=room.authored?[]:[along(.9)];
-    path([spawn,along(-.9),at(room.floor,x,z),...out,join],{room:room.id});
+    const approach=aisle?[aisle,at(room.floor,x,aisle.z)]:[spawn,along(-.9)];
+    path([...approach,at(room.floor,x,z),...out,join],{room:room.id});
   }
 }
 for(const l of lines){
@@ -211,9 +220,37 @@ export function project(p){
 }
 // Shortest route from p to any exit avoiding the given fires (null when trapped).
 export function evacuationRoute(p,fires=[],exits=EXITS.map(e=>e.id)){
+  const goals=[...nodes.values()].filter(n=>n.exit&&exits.includes(n.exit));
+  return findRoute(p,fires,goals.map(n=>[n,0]));
+}
+
+// Route to a wall-mounted APAR, using the corridor graph up to its approach.
+export function aparRoute(p,station,fires){
+  const end=project(station);
+  if(!end||Math.abs(station.y-end.q.y)>.75)return null;
+  const offset=Math.hypot(station.x-end.q.x,station.z-end.q.z);
+  const t=offset>1.4?1-1.4/offset:0;
+  const approach={x:end.q.x+t*(station.x-end.q.x),y:end.q.y,z:end.q.z+t*(station.z-end.q.z)};
+  if(edgeBlocked(end.q,approach,fires))return null;
+  const goals=[end.a,end.b].filter(n=>!edgeBlocked(n,end.q,fires))
+    .map(n=>[n,Math.hypot(n.x-end.q.x,n.y-end.q.y,n.z-end.q.z)]);
+  const start=project(p);
+  const sameEdge=start&&start.a===end.a&&start.b===end.b;
+  const route=sameEdge&&!edgeBlocked(start.q,end.q,fires)?{points:[start.q],stairs:[]}:findRoute(p,fires,goals);
+  if(!route)return null;
+  for(const point of [end.q,approach]){
+    const last=route.points.at(-1);
+    const length=Math.hypot(point.x-last.x,point.y-last.y,point.z-last.z);
+    if(length>.01)route.points.push(point);
+  }
+  route.length=routeLength(route.points);
+  return route;
+}
+
+function findRoute(p,fires,goals){
   const start=project(p);if(!start)return null;
   const dist=new Map(),next=new Map(),open=new Set();
-  for(const n of nodes.values())if(n.exit&&exits.includes(n.exit)){dist.set(n.key,0);open.add(n.key);}
+  for(const [n,length] of goals){dist.set(n.key,length);open.add(n.key);}
   while(open.size){
     let current=null;for(const k of open)if(current===null||dist.get(k)<dist.get(current))current=k;
     open.delete(current);
@@ -233,7 +270,7 @@ export function evacuationRoute(p,fires=[],exits=EXITS.map(e=>e.id)){
     if(Math.hypot(n.x-last.x,n.y-last.y,n.z-last.z)>.01)points.push({x:n.x,y:n.y,z:n.z});
     const via=next.get(k)&&edges.get(k).find(e=>e.to===next.get(k));
     if(via?.stair&&stairs[stairs.length-1]!==via.stair)stairs.push(via.stair);
-    if(n.exit)return {points,exit:n.exit,stairs,length:options[0].d};
+    if(!next.has(k))return {points,exit:n.exit,stairs,length:options[0].d};
   }
   return null;
 }

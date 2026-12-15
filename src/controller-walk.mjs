@@ -9,6 +9,15 @@ export function thumbstick(sources,hand){
   }
   return {x:0,y:0};
 }
+// The primary trigger occupies button 0 in the WebXR gamepad mapping.
+export function rightTriggerPressed(sources){
+  for(const source of sources||[]){
+    if(source.handedness==='right'&&source.gamepad?.mapping==='xr-standard'){
+      return Boolean(source.gamepad.buttons[0]?.pressed);
+    }
+  }
+  return false;
+}
 export function controllerStep(position,stick,heading,dt,move){
   const length=Math.hypot(stick.x,stick.y);
   if(length<=.15)return position;

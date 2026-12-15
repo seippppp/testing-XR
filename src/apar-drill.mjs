@@ -1,17 +1,18 @@
-import {EXITS,reachedExit} from './building-map.mjs';
+import {if104Seats as FURNITURE} from './classroom-layout.mjs';
+import {EXITS,IF104_DOOR,reachedExit} from './building-map.mjs';
+export {FURNITURE};
 
-// Authored prototype coordinates in the centered floor-1 frame. Not approved routes.
-export const SPAWN = {x: 3.9, z: 37.4};
+// Authored prototype coordinates in the centered TC frame. Not approved routes.
+export const SPAWN = {x: IF104_DOOR.x, z: 37.4};
 export const ASSEMBLY = EXITS[1].point;
 export const PATH = [
-  {x:3.9,z:30.3},{x:3.9,z:27},{x:-20.5,z:27},
+  {x:IF104_DOOR.x,z:30.3},{x:IF104_DOOR.x,z:27},{x:-20.5,z:27},
   ...EXITS[1].via.map(([x,z])=>({x,z})),ASSEMBLY
 ];
 export const BLOCK = {x:13,z:27};
-export const APAR = {x:9.55,z:31.5};
+export const APAR = {x:9.59,z:31.5};
 export const FIRE = {x:14.4,y:.85,z:27};
 export const APAR_CAPACITY = 12;
-export const FURNITURE = [33,35.4,37.6].flatMap(z=>[6.5,8.4].map(x=>({x,z,halfX:.85,halfZ:.65})));
 export const distance = (a,b) => Math.hypot(a.x-b.x,a.z-b.z);
 export function segmentDistance(p,a,b) {
   const dx=b.x-a.x,dz=b.z-a.z;
@@ -21,7 +22,7 @@ export function segmentDistance(p,a,b) {
 export function isWalkable(p,doorOpen) {
   const room=p.x>=2.65&&p.x<=9.5&&p.z>=30&&p.z<=38.9;
   if(room) return !FURNITURE.some(o=>Math.abs(p.x-o.x)<o.halfX&&Math.abs(p.z-o.z)<o.halfZ);
-  if(doorOpen&&p.x>=3.32&&p.x<=4.48&&p.z>=26.2&&p.z<=30.5) return true;
+  if(doorOpen&&Math.abs(p.x-IF104_DOOR.x)<=IF104_DOOR.width/2-.14&&p.z>=26.2&&p.z<=30.5) return true;
   if(p.x>=-21.3&&p.x<=12.1&&p.z>=26.18&&p.z<=27.82) return true;
   return PATH.slice(2).some((a,i,points)=>points[i+1]&&segmentDistance(p,a,points[i+1])<=.82);
 }
@@ -57,7 +58,7 @@ export function updateProgress(state,p){
   if(state.fireExtinguished&&reachedExit(p)){state.checkpoint=4;state.phase='complete';}
 }
 export function teleportPoints(){
-  const points=[{...SPAWN},{x:3.9,z:34.5},{x:6.3,z:31.3},{x:8.65,z:31.3},{x:8,z:27},{x:11.7,z:27}];
+  const points=[{...SPAWN},{x:IF104_DOOR.x,z:34.5},{x:6.3,z:31.3},{x:8.65,z:31.3},{x:8,z:27},{x:11.7,z:27}];
   for(let i=0;i<PATH.length-1;i++){
     const a=PATH[i],b=PATH[i+1],steps=Math.ceil(distance(a,b)/4);
     for(let j=0;j<steps;j++)points.push({x:a.x+(b.x-a.x)*j/steps,z:a.z+(b.z-a.z)*j/steps});

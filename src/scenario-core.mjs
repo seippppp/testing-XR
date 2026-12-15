@@ -1,15 +1,24 @@
-import {ROOMS,EXITS,STAIRS,floorY,evacuationRoute,routeLength,segment,roomLabel,reachedExit,exitsByDistance} from './building-map.mjs';
+export {if104Seats as FURNITURE} from './classroom-layout.mjs';
+import {ROOMS,EXITS,STAIRS,floorY,evacuationRoute,edgeBlocked,alongRoute,routeLength,segment,roomLabel,reachedExit,exitsByDistance} from './building-map.mjs';
 
 // IF 104 keeps the authored training interior and its APAR.
 export const APAR = {x:9.55,z:31.5};
 export const APAR_CAPACITY = 12;
-export const FURNITURE = [33,35.4,37.6].flatMap(z=>[6.5,8.4].map(x=>({x,z,halfX:.85,halfZ:.65})));
+// Wall faces measured in world coordinates, with a small offset from the wall.
+export const APAR_MOUNTS=[
+  [[-22.389,11.65,90],[-22.908,-14.8,90],[28.5,29.273,180],[28.5,-29.28,0]],
+  [[-22.875,14.8,90],[-22.872,-14.65,90],[28.5,29.273,180],[28.5,-29.284,0]],
+  [[-16,29.805,180],[-22.908,-14.8,90],[28.5,29.255,180],[28.5,-29.315,0]]
+].flatMap((mounts,index)=>mounts.map(([x,z,yaw])=>{
+  const angle=yaw*Math.PI/180;
+  return {point:{x:x+.12*Math.sin(angle),y:floorY(index+1),z:z+.12*Math.cos(angle)},angle};
+}));
 export const distance = (a,b) => Math.hypot(a.x-b.x,a.z-b.z);
 
 export const LEVELS = {
-  1:{name:'Jalur langsung',arrows:'always',summary:'Ikuti panah ke pintu keluar terdekat.'},
-  2:{name:'Jalur terdekat terbakar',arrows:'never',summary:'Jalur terdekat terkena api. Pilih jalurmu sendiri dan hindari api.'},
-  3:{name:'Api menyebar',arrows:'help',summary:'Tanpa panah. Api bisa muncul di jalur terdekat dan di lantai 1.'}
+  1:{name:'Jalur langsung',arrows:true,summary:'Ikuti panah ke pintu keluar terdekat.'},
+  2:{name:'Jalur terdekat terbakar',arrows:false,summary:'Jalur terdekat terbakar. Ikuti Nara memutar lewat jalur alternatif.'},
+  3:{name:'Api menyebar',arrows:false,summary:'Ambil APAR dengan Q dan ikuti Nara. Padamkan api yang menutup jalur untuk melanjutkan evakuasi.'}
 };
 // Distance at which the player notices a fire, and at which a hidden fire erupts.
 export const SEE_FIRE = 9;
@@ -80,6 +89,12 @@ function blockFloorOne(route,start,existing,keepClear,{share=.45,min=4,max=18}={
   return null;
 }
 
+function exitBlockade(exit){
+  const z=exit.point.z-Math.sign(exit.point.z)*1.6;
+  const parts=[-1.65,0,1.65].map(dx=>({x:exit.point.x+dx,z,r:1.5}));
+  return {id:'blockade-'+exit.id,kind:'exit',exit:exit.id,floor:1,x:exit.point.x,y:floorY(1),z,parts};
+}
+
 // Plans one drill: random classroom on the chosen floor, the nearest route,
 // and the fires that make up the level.
 export function planScenario({floor=1,level=1,random=Math.random,roomId=null}={}){
@@ -87,7 +102,8 @@ export function planScenario({floor=1,level=1,random=Math.random,roomId=null}={}
   const room=(roomId&&rooms.find(r=>r.id===roomId))||pick(rooms,random);
   const spawn=room.spawn;
   const [closest]=exitsByDistance(spawn);
-  const nearest=evacuationRoute(spawn,[],[closest.id]);
+  const routes=EXITS.map(exit=>evacuationRoute(spawn,[],[exit.id])).sort((a,b)=>a.length-b.length);
+  const nearest=level===2?routes[0]:routes.find(route=>route.exit===closest.id);
   const exitPoint=id=>EXITS.find(e=>e.id===id).point;
   // Doors of the start room and the exit itself never burn.
   const keepClear=[...room.doors.map(([x,z])=>({p:{x,z},r:4.4})),...EXITS.map(e=>({p:e.point,r:3.2})),
@@ -103,15 +119,55 @@ export function planScenario({floor=1,level=1,random=Math.random,roomId=null}={}
     if(first){
       first.fire.hidden=level===3;fires.push(first.fire);solution=first.alternative;
       if(level===3&&floor>1){
-        // The way out on floor 1 that the alternative stair leads to is also burning.
-        const points=solution.points,base=points.findIndex(p=>Math.abs(p.y-floorY(1))<.05);
+        // The route opened by extinguishing the stair fire can also burn on floor 1.
+        const points=nearest.points,base=points.findIndex(p=>Math.abs(p.y-floorY(1))<.05);
         const travelled=routeLength(points.slice(0,base+1));
-        const second=blockFloorOne(solution,travelled,fires,keepClear,{share:.35,min:6,max:30});
-        if(second){second.fire.hidden=true;fires.push(second.fire);solution=second.alternative;}
+        const second=blockFloorOne(nearest,travelled,[],keepClear,{share:.35,min:6,max:30});
+        if(second){second.fire.hidden=true;fires.push(second.fire);solution=evacuationRoute(spawn,fires)??solution;}
       }
     }
   }
+  if(level===2){
+    const farExit=routes.at(-1).exit;
+    const blockade=exitBlockade(EXITS.find(exit=>exit.id===nearest.exit));
+    const farRoute=evacuationRoute(spawn,[...fires,blockade],[farExit]);
+    if(!farRoute)fires.length=0;
+    fires.push(blockade);
+    solution=farRoute??evacuationRoute(spawn,fires,[farExit]);
+  }
   return {floor,level,room,roomLabel:roomLabel(room.id),spawn,nearest,fires,solution,exitPoint};
+}
+
+// Lead up to the fire while keeping the stop within APAR range and outside the heat zone.
+export function fireClearingRoute(player,fires,exit){
+  const route=evacuationRoute(player,[],[exit]);
+  if(!route||!fires.length)return route;
+  const {points}=route;
+  let travelled=0;
+  for(let i=1;i<points.length;i++){
+    const a=points[i-1],b=points[i];
+    const length=Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z);
+    const fire=edgeBlocked(a,b,fires);
+    if(fire){
+      // Find the first blocked portion of the edge before backing up.
+      let clear=0,blocked=1;
+      for(let j=0;j<8;j++){
+        const t=(clear+blocked)/2;
+        const point={x:a.x+t*(b.x-a.x),y:a.y+t*(b.y-a.y),z:a.z+t*(b.z-a.z)};
+        if(edgeBlocked(a,point,fires))blocked=t;
+        else clear=t;
+      }
+      let stopDistance=Math.max(0,travelled+clear*length-3.2);
+      let stop=alongRoute(points,stopDistance);
+      while(stopDistance>0&&sameFloor(fire,stop)&&fireDistance(fire,stop)<3.2){
+        stopDistance=Math.max(0,stopDistance-.25);
+        stop=alongRoute(points,stopDistance);
+      }
+      return {...route,points:stopDistance>0?[...points.slice(0,stop.index),stop]:[points[0]],blockingFire:fire};
+    }
+    travelled+=length;
+  }
+  return route;
 }
 
 export function createState(){
@@ -145,7 +201,9 @@ export function updateProgress(scenario,state,p){
     }
   }
   const exit=reachedExit(p);
-  if(exit){state.exit=exit.id;state.phase='complete';events.push({type:'complete',exit});}
+  if(exit&&(scenario.level!==2||exit.id===scenario.solution.exit)){
+    state.exit=exit.id;state.phase='complete';events.push({type:'complete',exit});
+  }
   return events;
 }
 export const knownFires=(scenario,state)=>activeFires(scenario,state).filter(f=>state.known.includes(f.id));
@@ -157,11 +215,11 @@ export function sprayExtinguisher(state,seconds){
 }
 export {segment};
 
-// Damage is strongest inside the flame and falls to zero 3 m from its edge.
+// Heat falls away from the flame's edge and weakens as the fire is suppressed.
 export function applyFireDamage(state,p,fires,seconds){
   if(state.phase!=='playing'||seconds<=0)return;
   const rate=fires.reduce((max,fire)=>sameFloor(fire,p)
-    ?Math.max(max,24*(1-fireDistance(fire,p)/3)):max,0);
+    ?Math.max(max,24*(fire.heatStrength??1)*(fire.strength??state.fireStrengths?.[fire.id]??1)*(1-fireDistance(fire,p)/(fire.heatReach??3))):max,0);
   state.health=Math.max(0,state.health-rate*seconds);
   if(state.health===0)state.phase='failed';
 }

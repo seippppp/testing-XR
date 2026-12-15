@@ -8,6 +8,14 @@
   <script src="src/asset-viewer.js"></script>
   <style>
     body{margin:0;background:#060d0f;color:#e8eee9;font:14px system-ui,sans-serif}header{position:absolute;z-index:3;top:24px;left:28px;right:28px;pointer-events:none}h1{font-size:24px;margin:5px 0}small{letter-spacing:3px;color:#a3c7b8}.panel{position:absolute;z-index:3;bottom:28px;left:28px;background:#101d23ed;padding:18px;border:1px solid #3b565b;border-radius:10px;max-width:340px}label{display:block;margin-bottom:10px}select,button{font:inherit;padding:9px 12px;background:#1c343c;color:#e8eee9;border:1px solid #58757a;border-radius:5px}button{cursor:pointer}#status{line-height:1.5;color:#b6cbc8}p{margin:10px 0;font-size:12px;line-height:1.6;color:#aebfbb}#error{color:#ffb5a8}a{color:#b5dfcc}
+    @media (max-width: 460px) {
+      header { left: 16px; right: 16px; top: 16px }
+      .panel { left: 16px; right: 16px; bottom: 56px; padding: 14px }
+    }
+    @media (max-height: 520px) {
+      .panel { bottom: 12px; left: 12px; padding: 12px; max-width: 250px }
+      .panel p, header p { display: none }
+    }
   </style>
 </head>
 <body>
@@ -19,7 +27,7 @@
     <p>Geser untuk memutar · Scroll / cubit untuk zoom.<br>VR: model meja di depan Anda. Pemilihan lantai dapat dilakukan sebelum masuk VR.</p>
     <p>NARA dan APAR berada di gedung lengkap dan lantai 1, dekat IF 104. Model dan skala fisik belum diverifikasi di lapangan.<br><a href="docs/ASSET-GUIDE.md">Panduan integrasi dan sumber</a></p>
   </section>
-  <a-scene background="color: #060d0f" renderer="antialias: true; colorManagement: true" asset-viewer>
+  <a-scene background="color: #060d0f" renderer="antialias: true; colorManagement: true; toneMapping: ACESFilmic; exposure: 1.2" asset-viewer>
     <a-entity light="type: ambient; intensity: 1.2"></a-entity>
     <a-entity light="type: directional; intensity: 2" position="10 20 10"></a-entity>
     <a-entity light="type: directional; color: #8899ff; intensity: 0.5" position="-10 5 -10"></a-entity>

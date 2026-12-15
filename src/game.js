@@ -1,54 +1,63 @@
 import {PowderJet} from './powder-jet.js';
 import {WorldWalk} from './world-walk.js';
-import {openDoorways} from './doorways.js';
-import {EXITS,evacuationRoute,reachedExit,exitsByDistance} from './building-map.mjs';
-import {LEVELS,createState as createEvacuationState,planScenario,activeFires,knownFires,applyFireDamage,extinguishFire,updateProgress as advanceEvacuation} from './scenario-core.mjs';
+import {eastCourtyard,extendMotorcyclePark} from './east-courtyard.js';
+import {openDoorways,closeIF107Windows,openParkingPassage} from './doorways.js';
+import {EXITS,IF104_DOOR,ROOMS,STAIRS,edgeBlocked,evacuationRoute,reachedExit,exitsByDistance} from './building-map.mjs';
+import {APAR_MOUNTS,LEVELS,createState as createEvacuationState,planScenario,activeFires,knownFires,applyFireDamage,extinguishFire,updateProgress as advanceEvacuation} from './scenario-core.mjs';
 import {FloorGuide} from './floor-guide.js';
-import {Incident,plumes,weatherBuilding,trainingFlameMaterial,animateTrainingFlame} from './fire-incident.js';
+import {DamageBorder} from './damage-border.js';
+import {NaraGuide} from './nara-guide.js';
+import {Incident,buildingFireSites,plumes,setPlumeStrength,markFireSites,weatherBuilding} from './fire-incident.js';
 import {IncidentAudio} from './incident-audio.js';
-import {controllerStep,thumbstick} from './controller-walk.mjs';
+import {APAR_HINTS,nextNaraReply} from './nara-lines.js';
+import {controllerStep,rightTriggerPressed,thumbstick} from './controller-walk.mjs';
 import {levels,floorNumber} from './floor-navigation.mjs';
-import {scannedSurface, mapSurface, setDaylight, softSprite} from './scene-surfaces.js';
-import {SPAWN,FURNITURE,APAR,FIRE,APAR_CAPACITY,distance,createState,updateProgress,sprayExtinguisher} from './apar-drill.mjs';
+import {scannedSurface, mapSurface, matteBuildingSurfaces, setDaylight} from './scene-surfaces.js';
+import {labFurniture} from './lab-furniture.js';
+import {officeFurniture} from './office-furniture.js';
+import {classroomFurniture,classroomColliders} from './classroom-furniture.js';
+import {SPAWN,APAR,FIRE,APAR_CAPACITY,distance,createState,updateProgress,sprayExtinguisher} from './apar-drill.mjs';
 import {upperStart} from './apar-navigation.mjs';
 const T=AFRAME.THREE;
 const $=id=>document.getElementById(id);
 const timeLabel=t=>`${String(Math.floor(t/60)).padStart(2,'0')}:${String(Math.floor(t%60)).padStart(2,'0')}`;
-// Floors 2 and 3 of the source model close the courtyard side of the corridor
-// with a 2 m wall (slab top 1.17 → 3.17 in GLB space), which hides the courtyard.
-// Lower only its top edge to 1 m, matching the model's other parapets. The
-// reference GLB stays untouched; walking collision still hits it at knee height.
-const PARAPET_TOP=3.17,PARAPET_LOWERED=2.17;
-function lowerCourtyardParapets(root){
-  if(!root)return;
-  root.updateWorldMatrix(true,true);
-  const toRoot=new T.Matrix4(),fromRoot=new T.Matrix4(),v=new T.Vector3();
-  root.traverse(node=>{
-    if(!['Lantai_2','Lantai_3'].includes(node.userData.source_object))return;
-    node.traverse(mesh=>{
+// Only the courtyard parapets have a top edge 2 m above these two slabs.
+function lowerBalconyWalls(building){
+  const height=1.2,point=new T.Vector3();
+  building.updateWorldMatrix(true,true);
+  for(const floor of [2,3]){
+    const base=levels[floor-1];
+    building.getObjectByName('Lantai_'+floor)?.traverse(mesh=>{
       if(!mesh.isMesh)return;
-      toRoot.copy(root.matrixWorld).invert().multiply(mesh.matrixWorld);fromRoot.copy(toRoot).invert();
-      const pos=mesh.geometry.attributes.position;let changed=false;
+      const pos=mesh.geometry.attributes.position,inverse=mesh.matrixWorld.clone().invert();
+      let changed=false;
       for(let i=0;i<pos.count;i++){
-        v.fromBufferAttribute(pos,i).applyMatrix4(toRoot);
-        if(Math.abs(v.y-PARAPET_TOP)>.03||v.x<-19.6||Math.abs(v.z)>27)continue;
-        v.y=PARAPET_LOWERED;v.applyMatrix4(fromRoot);pos.setXYZ(i,v.x,v.y,v.z);changed=true;
+        point.fromBufferAttribute(pos,i).applyMatrix4(mesh.matrixWorld);
+        if(Math.abs(point.y-base-2)>.01||point.x< -19.6||Math.abs(point.z)>27)continue;
+        point.y=base+height;
+        pos.setY(i,point.applyMatrix4(inverse).y);
+        changed=true;
       }
-      if(changed){pos.needsUpdate=true;mesh.geometry.computeBoundingBox();mesh.geometry.computeBoundingSphere();}
+      if(changed){
+        pos.needsUpdate=true;
+        mesh.geometry.computeBoundingBox();
+        mesh.geometry.computeBoundingSphere();
+      }
     });
-  });
+  }
 }
 AFRAME.registerComponent('rescue-game',{
   init(){
     this.state=createState();this.keys=new Set();this.loaded=false;this.doorAngle=0;this.effectTime=0;this.sprayHeld=false;this.sprayTime=0;this.gentle=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.rig=$('rig');this.eyes=$('eyes');this.environment=$('environment');
+    this.damageBorder=new DamageBorder(this.el.object3D);
     this.aparWorld=$('apar-model');this.aparHitbox=$('apar-hitbox');this.heldDesktop=$('apar-held-desktop');this.aparStations=[];
     this.heldDesktop.addEventListener('model-loaded',()=>this.prepareHeldApar());
     if(this.heldDesktop.getObject3D('mesh'))this.prepareHeldApar();
-    this.smoke=[];this.flames=[];this.currentHint='Saya Nara, pemandu virtual untuk latihan ini. Tekan Mulai untuk berlatih.';
-    this.heading=new T.Vector3();this.floorModels=[this.environment,$('floor-2'),$('floor-3')];
+    this.currentHint='Saya Nara, pemandu virtual untuk latihan ini. Tekan Mulai untuk berlatih.';
+    this.heading=new T.Vector3();
     this.exterior=$('campus-exterior');
-    for(const entity of [...this.floorModels,this.exterior]){
+    for(const entity of [this.environment,this.exterior]){
       entity.addEventListener('model-loaded',()=>this.onModel());
       entity.addEventListener('model-error',()=>{$('load-error').textContent='Gagal memuat '+entity.getAttribute('gltf-model')+'. Muat ulang halaman.';});
     }
@@ -59,7 +68,7 @@ AFRAME.registerComponent('rescue-game',{
     $('start-floor').addEventListener('change',()=>{if(this.state.phase==='ready'){this.resetStart();this.updateUI();}});
     $('difficulty').addEventListener('change',()=>{if(this.state.phase==='ready'){this.resetStart();this.updateUI();}});
     document.querySelectorAll('[data-action]').forEach(button=>button.addEventListener('click',()=>this.action(button.dataset.action)));
-    this.keyDown=e=>{if(/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;if(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowLeft','ArrowDown','ArrowRight','Space'].includes(e.code))e.preventDefault();this.keys.add(e.code);if(e.code==='Space')this.setSpraying(true);if(e.repeat)return;const action={KeyE:'interact',KeyH:'help',KeyP:'pause',Escape:'pause'}[e.code];if(action)this.action(action);};
+    this.keyDown=e=>{if(/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;if(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowLeft','ArrowDown','ArrowRight','Space'].includes(e.code))e.preventDefault();this.keys.add(e.code);if(e.code==='Space')this.setSpraying(true);if(e.repeat)return;const action={KeyE:'interact',KeyQ:'pickup-apar',KeyH:'help',KeyP:'pause',Escape:'pause'}[e.code];if(action)this.action(action);};
     this.keyUp=e=>{this.keys.delete(e.code);if(e.code==='Space')this.setSpraying(false);};
     window.addEventListener('keydown',this.keyDown);window.addEventListener('keyup',this.keyUp);
     window.addEventListener('blur',()=>{this.keys.clear();this.setSpraying(false);if(this.state.phase==='playing')this.action('pause');});
@@ -69,7 +78,7 @@ AFRAME.registerComponent('rescue-game',{
     sprayButton.addEventListener('pointerdown',e=>{e.preventDefault();sprayButton.setPointerCapture(e.pointerId);this.setSpraying(true);});
     for(const event of ['pointerup','pointercancel','lostpointercapture'])sprayButton.addEventListener(event,()=>this.setSpraying(false));
     this.canvasDown=e=>{if(e.button===0&&e.pointerType==='mouse')this.setSpraying(true);};
-    this.pointerUp=()=>this.setSpraying(false);
+    this.pointerUp=()=>{if(!this.el.is('vr-mode'))this.setSpraying(false);};
     window.addEventListener('pointerup',this.pointerUp);
     this.el.addEventListener('render-target-loaded',()=>this.bindSprayCanvas());
     if(this.el.canvas)this.bindSprayCanvas();
@@ -85,34 +94,99 @@ AFRAME.registerComponent('rescue-game',{
     this.el.addEventListener('exit-vr',()=>{document.body.classList.remove('vr');$('vr-hud').setAttribute('visible',false);this.setSpraying(false);this.eyes.object3D.add(this.sprayGroup);this.sprayGroup.position.set(.3,-.35,-.8);if(this.state.phase==='playing')this.action('pause');this.updateUI();});
     for(const id of ['left-hand','right-hand']){
       $(id).addEventListener('bbuttondown',()=>this.action('pause'));$(id).addEventListener('ybuttondown',()=>this.action('pause'));
-      $(id).addEventListener('abuttondown',()=>this.action('help'));$(id).addEventListener('xbuttondown',()=>this.action('help'));
+      const requestHelp=()=>this.action(this.interactionTarget()==='nara'?'interact':'help');
+      $(id).addEventListener('abuttondown',requestHelp);$(id).addEventListener('xbuttondown',requestHelp);
     }
-    $('right-hand').addEventListener('triggerdown',()=>this.setSpraying(true));
-    $('right-hand').addEventListener('triggerup',()=>this.setSpraying(false));
   },
   onModel(){
-    if(this.loaded||!this.el.renderStarted||!this.doorPivot||!this.exterior.getObject3D('mesh')||!this.floorModels.every(e=>e.getObject3D('mesh')))return;
-    // The source overview has closed doors. Only the classroom shell is replaced
-    // at runtime with an authored, traversable training interior.
-    this.environment.getObject3D('mesh').traverse(o=>{
-      if(o.userData.source_object==='Plaza_Supeno')o.position.y-=1.2345;
-      if((o.userData.source_object||o.name).replace(/\.\d+$/,'')==='IF_104')o.visible=false;
-      if(o.isMesh)for(const material of Array.isArray(o.material)?o.material:[o.material]){material.roughness=.85;material.metalness=0;}
+    const building=this.environment.getObject3D('mesh'),campus=this.exterior.getObject3D('mesh');
+    if(this.loaded||!this.el.renderStarted||!this.doorPivot||!building||!campus)return;
+    // TC includes the roof slab, both SPMB rooms and their stairs. The campus
+    // asset's optional pitched roofs would cut through them and our colliders.
+    const oldRoof=campus.getObjectByName('Architecture');
+    if(oldRoof)oldRoof.visible=false;
+    lowerBalconyWalls(building);
+    closeIF107Windows(building);
+    openDoorways(building);
+    openParkingPassage(building);
+    extendMotorcyclePark(campus);
+    matteBuildingSurfaces(building);
+    weatherBuilding(building);
+    const treeAnchors=[];
+    campus.traverse(o=>{if(o.name.startsWith('TreeFire_'))treeAnchors.push(o);});
+    // Replant the trees formerly hidden on the east bank behind the stage
+    // and beside the new path. Keep them outside the existing fire scenarios.
+    const garden=[[43.7,18],[34.96,10.76],[43.02,5.66],[43.52,-2.5],
+      [37.3,-9.69],[43.36,26.5],[44.18,34.45],[43.27,-10.69],[42,42],[41.74,10.2]];
+    const retainedTrees=treeAnchors.map(tree=>tree.userData.base[0]<25);
+    treeAnchors.forEach((tree,i)=>tree.visible=retainedTrees[i]);
+    campus.traverse(mesh=>{
+      if(!mesh.isMesh||!mesh.geometry.index||!['Burnt bark','Exposed wood','Leaf sprays'].includes(mesh.material.name))return;
+      // Each primitive packs an equal number of triangles per tree in anchor order.
+      const indices=mesh.geometry.index.array;
+      const stride=indices.length/treeAnchors.length;
+      if(!Number.isInteger(stride/3))return;
+      const pos=mesh.geometry.attributes.position;
+      let next=0;
+      retainedTrees.forEach((keep,i)=>{
+        if(keep||next>=garden.length)return;
+        const [x,y,z]=treeAnchors[i].userData.base;
+        const [tx,tz]=garden[next++];
+        const vertices=new Set(indices.subarray(i*stride,(i+1)*stride));
+        for(const v of vertices)pos.setXYZ(v,pos.getX(v)+tx-x,pos.getY(v)-.045-y,pos.getZ(v)+tz-z);
+      });
+      pos.needsUpdate=true;
+      mesh.geometry.computeBoundingBox();
+      mesh.geometry.computeBoundingSphere();
     });
-    for(const floor of this.floorModels){lowerCourtyardParapets(floor.getObject3D('mesh'));weatherBuilding(floor.getObject3D('mesh'));}
-    openDoorways(this.floorModels.map(floor=>floor.getObject3D('mesh')));
-    const campus=this.exterior.getObject3D('mesh');
-    campus.traverse(o=>{if(o.isMesh)o.receiveShadow=true;});
-    this.walkWorld=new WorldWalk([campus,...this.floorModels.map(e=>e.getObject3D('mesh')),$('authored').getObject3D('training-room')],this.doorPivot);
+    this.courtyardFires=[];
+    let treeIndex=0;
+    campus.traverse(o=>{
+      if(o.isMesh&&o.material.name==='Court soil')o.visible=false;
+      if(o.name.startsWith('PicnicSet_')&&o.position.x>30.8)o.visible=false;
+      if(o.visible&&o.name.startsWith('TreeFire_')&&treeIndex++%2===0)this.courtyardFires.push(o.getWorldPosition(new T.Vector3()));
+    });
+    // Cache one sun shadow for the fixed building and grounds. The swinging
+    // door, Nara, handheld props and fire effects stay out of the static map.
+    for(const model of [building,campus])model.traverseVisible(o=>{
+      if(o.isMesh){
+        o.castShadow=!o.material.transparent;
+        o.receiveShadow=true;
+      }
+    });
+    $('sun').getObject3D('light').shadow.normalBias=.035;
+    this.el.systems.shadow.setShadowMapEnabled(true);
+    this.el.renderer.shadowMap.needsUpdate=true;
+    $('authored').setObject3D('classroom-furniture',classroomFurniture());
+    $('authored').setObject3D('office-furniture',officeFurniture());
+    $('authored').setObject3D('lab-furniture',labFurniture());
+    const courtyard=eastCourtyard();
+    $('authored').setObject3D('east-courtyard',courtyard);
+    this.walkWorld=new WorldWalk([campus,building,courtyard,$('authored').getObject3D('training-room'),classroomColliders()],this.doorPivot);
+    this.buildingFires=buildingFireSites(this.walkWorld);
+    this.roomSmokeSites=ROOMS.map(({spawn})=>({...spawn,indoor:true,r:1.55,h:2.6}));
+    this.clearFog=this.el.object3D.fog.color.clone();
+    this.clearDensity=this.el.object3D.fog.density;
+    this.smokeFog=new T.Color('#29262a');
     this.guide=new FloorGuide(this.el.object3D,this.walkWorld);this.guideRebuilt=0;
-    this.move=(p,dx,dz)=>this.walkWorld.move(p,dx,dz);
+    this.nara=new NaraGuide($('nara-model').object3D);
+    this.naraEyePosition=new T.Vector3();
+    this.naraViewDirection=new T.Vector3();
+    this.move=(p,dx,dz)=>{
+      const next=this.walkWorld.move(p,dx,dz);
+      if(this.scenario?.level===2){
+        const fires=this.scenario.fires;
+        if(!edgeBlocked(p,p,fires)&&edgeBlocked(p,next,fires))return p;
+      }
+      return next;
+    };
     this.loaded=true;$('start').disabled=false;$('start').textContent='Main di layar';this.updateVR();
   },
   prepareAparIncident(){
     if(this.incident)return;
     const trees=[],bases=[],crowns=[];
     this.exterior.getObject3D('mesh').traverse(o=>{
-      if(o.name.startsWith('TreeFire_')){
+      if(o.visible&&o.name.startsWith('TreeFire_')){
         trees.push(o.getWorldPosition(new T.Vector3()));
         bases.push(new T.Vector3().fromArray(o.userData.base));
         crowns.push(new T.Vector3().fromArray(o.userData.crown));
@@ -146,28 +220,40 @@ AFRAME.registerComponent('rescue-game',{
       if(object.material.length===1)object.material=object.material[0];
     });
   },
-  setSpraying(active){
+  setSpraying(active,fromXR=false){
+    if(active&&this.el.is('vr-mode')&&!fromXR)return;
     this.sprayHeld=Boolean(active&&this.state.phase==='playing'&&this.state.aparHeld&&this.state.aparCharge>0);
 
   },
   loadAparStations(){
     if(this.aparStations.length)return;
-    this.aparStations=levels.flatMap((y,floor)=>[1,-1].flatMap(side=>[
-      {x:-22,y,z:side*14.25},{x:29,y,z:side*(floor===0?28.35:28.65)}
-    ])).map(point=>{
+    this.aparStations=APAR_MOUNTS.map(({point,angle})=>{
       const hitbox=document.createElement('a-box');
       hitbox.setAttribute('position',`${point.x} ${point.y+.9} ${point.z}`);
       hitbox.setAttribute('width','.55');hitbox.setAttribute('height','.85');hitbox.setAttribute('depth','.55');
       hitbox.setAttribute('material','opacity: 0; transparent: true; depthWrite: false');
       hitbox.addEventListener('click',()=>{if(this.nearbyApar()===point)this.pickupApar();});
       $('authored').appendChild(hitbox);
-      return {point,hitbox};
+      return {point,angle,hitbox};
     });
+    this.aparWorld.setAttribute('position',`${APAR.x} .75 ${APAR.z}`);
+    this.aparHitbox.setAttribute('position',`${APAR.x} 1.03 ${APAR.z}`);
+    const bracketGeometry=new T.BoxGeometry(.16,.28,.04);
+    const bracketMaterial=new T.MeshStandardMaterial({color:0x373b3d,roughness:.85});
+    const mountBracket=parent=>{
+      const bracket=new T.Mesh(bracketGeometry,bracketMaterial);
+      bracket.position.set(0,.24,-.10);
+      parent.add(bracket);
+    };
     this.aparWorld.addEventListener('model-loaded',({detail:{model}})=>{
+      mountBracket(this.aparWorld.object3D);
       for(const station of this.aparStations){
-        const {point}=station;
-        const prop=model.clone();
+        const {point,angle}=station;
+        const prop=new T.Group();
         prop.position.set(point.x,point.y+.75,point.z);
+        prop.rotation.y=angle;
+        prop.add(model.clone());
+        mountBracket(prop);
         $('authored').object3D.add(prop);
         station.prop=prop;
       }
@@ -209,8 +295,11 @@ AFRAME.registerComponent('rescue-game',{
       closest=target;best=along;
     };
     if(this.scenario){
-      for(const fire of activeFires(this.scenario,this.state)){
-        for(const part of fire.parts)consider(fire,new T.Vector3(part.x,fire.y+.75,part.z),.72);
+      for(const fire of this.scenarioFireTargets){
+        for(const part of fire.parts){
+          const base=new T.Vector3(part.x,(part.y??fire.y)+.75,part.z);
+          consider(fire,base,Math.max(.72,part.r*.65));
+        }
       }
     }else{
       if(!this.state.fireExtinguished)consider('mission',FIRE,.64);
@@ -249,57 +338,65 @@ AFRAME.registerComponent('rescue-game',{
   buildRoom(){
     const root=new T.Group();$('authored').setObject3D('training-room',root);
     setDaylight(this.el.object3D);
-    const wall=scannedSurface('painted_plaster_wall',2.8,.94,.18);
-    const floor=scannedSurface('terrazzo_tiles',2.2,.8,.28);
+    const wall=scannedSurface('painted_plaster_wall',2.8,1,.18,true);
+    const floor=scannedSurface('terrazzo_tiles',2.2,1,.28,true);
     // Both floor-2 stair bays have a narrow gap between the treads and the slab.
     // Build the landing at slab height so the visible surface also supports walking.
     for(const side of [1,-1]){
       this.box(root,-24.91,levels[1]-.06,side*18.15,.69,.12,5.3,floor).receiveShadow=true;
     }
-    const wood=scannedSurface('wood_table_001',1.6,.8,.25);
     const trim=this.material('#3d5651'),metal=this.material('#404745',.45);
-    // The overview source omits some walkable surfaces. Keep original GLB intact;
-    // supply an explicit training floor under each constrained navigation strip.
+    // Add the grounds around TC, leaving the sports courts recessed.
     const soil=scannedSurface('aerial_grass_rock',7,1,.3);soil.userData.exteriorSoil=true;
-    // Leave a real opening for the widened sloped courtyard mesh and its lower playing surface.
-    for(const [x,z,w,d] of [[0,-41.75,120,36.5],[0,41.675,120,36.65],[-37.875,-0.075,44.25,46.85],[45.4,-0.075,29.2,46.85]])
-      this.box(root,x,-.12,z,w,.15,d,soil);
-    this.box(root,6.08,.15,34.35,7.7,.12,10.15,floor);
-    for(const [y,h] of [[.71,1],[3.22,.65]])this.box(root,2.35,y,34.35,.18,h,10.15,wall);
-    for(const z of [29.94,38.76])this.box(root,2.35,2.05,z,.18,1.72,1.32,wall);
-    this.box(root,9.8,1.85,34.35,.18,3.3,10.15,wall);
-    this.box(root,6.08,1.85,39.35,7.7,3.3,.16,wall);this.box(root,6.08,3.55,34.35,7.7,.14,10.15,wall);
-    this.box(root,2.72,1.85,29.5,.76,3.3,.18,wall);this.box(root,7.28,1.85,29.5,5.16,3.3,.18,wall);this.box(root,3.9,3.18,29.5,1.6,.74,.18,wall);
-    for(const x of [3.04,4.76])this.box(root,x,1.46,29.52,.1,2.5,.25,trim);
-    this.box(root,3.9,2.72,29.52,1.85,.12,.25,trim);
-    this.doorPivot=new T.Group();this.doorPivot.position.set(3.1,.21,29.5);root.add(this.doorPivot);
-    this.box(this.doorPivot,.8,1.2,0,1.6,2.4,.1,wood);this.box(this.doorPivot,1.4,1.15,.09,.18,.04,.09,metal);
-    const door=document.createElement('a-box');door.id='training-door';door.classList.add('interactive');door.setAttribute('position','3.9 1.4 29.52');door.setAttribute('width','1.6');door.setAttribute('height','2.4');door.setAttribute('depth','.16');door.setAttribute('material','opacity: 0; transparent: true; depthWrite: false');door.addEventListener('click',()=>this.action('interact'));$('authored').appendChild(door);
-    this.box(root,7.2,1.95,29.63,3.25,1.3,.08,trim);this.text($('authored'),'INFORMATIKA ITS\nIF 104',7.2,1.95,29.7,2.8);
-    this.box(root,3.9,2.95,29.62,1.7,.36,.08,trim);this.text($('authored'),'KELUAR',3.9,2.95,29.69,1.4);
-    const glazing=new T.MeshStandardMaterial({color:'#b5d1d1',metalness:.86,roughness:.12});
-    for(const z of [31.85,34.35,36.85])this.box(root,2.343,1.84,z,.012,1.16,2.42,glazing);
-    const contact=new T.MeshBasicMaterial({map:new T.TextureLoader().load('assets/surfaces/contact.png'),transparent:true,depthWrite:false});
-    const footprint=new T.PlaneGeometry(2.15,2.2);
-    for(const {x,z} of FURNITURE){
-      const shade=new T.Mesh(footprint,contact);shade.rotation.x=-Math.PI/2;
-      shade.position.set(x,.216,z+.28);root.add(shade);
-      this.box(root,x,.97,z,1.25,.09,.65,wood);
-      for(const dx of [-.5,.5])for(const dz of [-.22,.22])this.box(root,x+dx,.59,z+dz,.045,.72,.045,metal);
-      
+    const paving=scannedSurface('courtyard_pavers',1.6,1,.52,true);
+    paving.userData.exteriorSoil=true;
+    const ground=(x0,z0,x1,z1,material)=>{
+      if(x1>x0&&z1>z0)this.box(root,(x0+x1)/2,-.12,(z0+z1)/2,x1-x0,.15,z1-z0,material);
+    };
+    for(const [x0,z0,x1,z1] of [[-60,-60,34.85,-23.5],[-60,23.35,34.85,60],[-60,-23.5,-15.75,23.35],[30.8,-23.5,34.85,23.35]]){
+      const left=Math.max(x0,-23),right=Math.min(x1,30.8),near=Math.max(z0,-27),far=Math.min(z1,27);
+      ground(left,near,right,far,paving);
+      ground(x0,z0,left,z1,soil);ground(right,z0,x1,z1,soil);
+      ground(left,z0,right,near,soil);ground(left,far,right,z1,soil);
     }
+    this.buildCourtAccess(root,paving);
+    this.buildEastHedge(root);
+    // Keep the original classroom shell, red surround, transom and windows.
+    // The only moving part replaces the central panes removed by openDoorways.
+    // Follow the recess rather than projecting the ceiling into the corridor.
+    for(const [cx,w,front] of [[4.13,3.62,29.87],[7.88,3.88,29.35]]){
+      const back=39.29;
+      this.box(root,cx,.15,(front+back)/2,w,.12,back-front,floor);
+      this.box(root,cx,3.55,(front+back)/2,w,.14,back-front,wall);
+    }
+    const {x,z,width,height}=IF104_DOOR;
+    this.doorPivot=new T.Group();
+    this.doorPivot.position.set(x-width/2,levels[0],z);
+    root.add(this.doorPivot);
+    const glazing=new T.MeshStandardMaterial({color:'#b8d4df',transparent:true,opacity:.28,depthWrite:false,roughness:.2});
+    this.box(this.doorPivot,width/2,height/2,0,width,height,.04,glazing);
+    this.box(this.doorPivot,width-.11,1.08,0,.035,.38,.14,metal);
+    this.box(this.doorPivot,width/2,.95,0,width,.045,.045,metal);
+    const door=document.createElement('a-box');
+    door.id='training-door';door.classList.add('interactive');
+    door.setAttribute('position',{x,y:levels[0]+height/2,z});
+    door.setAttribute('width',width);door.setAttribute('height',height);door.setAttribute('depth','.06');
+    door.setAttribute('material','opacity: 0; transparent: true; depthWrite: false');
+    door.addEventListener('click',()=>this.action('open-door'));$('authored').appendChild(door);
+    this.box(root,7.55,1.55,29.42,3.1,1.24,.08,trim);
+    this.text($('authored'),'INFORMATIKA ITS\nIF 104',7.55,1.55,29.47,2.8);
+    this.box(root,x,2.9,29.92,1.65,.28,.08,trim);
+    this.text($('authored'),'KELUAR',x,2.9,29.97,1.4);
     const bulb=new T.MeshBasicMaterial({color:'#fff2cc'});
     for(const z of [32,36.5]){this.box(root,5.4,3.44,z,1.5,.04,.28,bulb);const light=new T.PointLight('#ffefd5',9,12,2);light.position.set(5.4,3.15,z);root.add(light);}
-    // One local shadow map covers the classroom, including the window opening.
-    const sunlight=new T.DirectionalLight('#fff1d7',1.8);
-    sunlight.position.set(-7,5.8,37.5);sunlight.target.position.set(6,.45,33.7);
-    sunlight.castShadow=true;sunlight.shadow.mapSize.set(1024,1024);
-    Object.assign(sunlight.shadow.camera,{left:-8,right:8,top:6,bottom:-6,near:1,far:28});
-    sunlight.shadow.camera.updateProjectionMatrix();sunlight.shadow.normalBias=.015;
-    root.add(sunlight,sunlight.target);
-    root.traverse(obj=>{if(obj.isMesh){obj.receiveShadow=true;obj.castShadow=obj.geometry.parameters?.width<20;}});
+    root.traverse(obj=>{if(obj.isMesh){obj.receiveShadow=true;obj.castShadow=obj.parent!==this.doorPivot&&!obj.material.transparent&&obj.geometry.parameters?.width<20;}});
     const detail=$('if104-details');
-    const castDetails=()=>detail.getObject3D('mesh')?.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}});
+    const castDetails=()=>{
+      const mesh=detail.getObject3D('mesh');
+      if(!mesh)return;
+      matteBuildingSurfaces(mesh);
+      mesh.traverse(o=>{if(o.isMesh)o.receiveShadow=true;});
+    };
     detail.addEventListener('model-loaded',castDetails);castDetails();
     this.box(root,9.63,.71,31.5,.31,.08,.36,metal);
     this.box(root,28,-.60,-21,5,1.50,5,this.material('#728e76'));
@@ -311,17 +408,92 @@ AFRAME.registerComponent('rescue-game',{
     post.position.set(-1.17,-(y+1.08)/2,-.05);entity.object3D.add(post);
     const plane=document.createElement('a-plane');plane.setAttribute('width','2.7');plane.setAttribute('height','.65');plane.setAttribute('material',`shader: flat; color: ${color}; side: double`);entity.appendChild(plane);this.text(entity,text,0,0,.02,2.4);$('authored').appendChild(entity);
   },
+  buildEastHedge(root){
+    const canvas=document.createElement('canvas');
+    canvas.width=canvas.height=256;
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle='#25341d';ctx.fillRect(0,0,256,256);
+    const colors=['#354928','#435a2b','#506436','#627940','#71854a','#839853'];
+    let state=37;
+    const random=()=>((state=(Math.imul(state,1664525)+1013904223)>>>0)/4294967296);
+    for(let i=0;i<2500;i++){
+      const x=random()*256,y=random()*256,angle=random()*Math.PI;
+      const length=2+random()*5,width=1+random()*2.3;
+      const color=colors[Math.floor(random()*colors.length)];
+      // Wrap leaves that cross the tile edges.
+      for(const dx of [-256,0,256])for(const dy of [-256,0,256]){
+        if(x+dx< -8||x+dx>264||y+dy< -8||y+dy>264)continue;
+        ctx.fillStyle=color;ctx.beginPath();
+        ctx.ellipse(x+dx,y+dy,length,width,angle,0,Math.PI*2);ctx.fill();
+      }
+    }
+    const map=new T.CanvasTexture(canvas);
+    map.colorSpace=T.SRGBColorSpace;map.wrapS=map.wrapT=T.RepeatWrapping;map.anisotropy=4;
+    const leaves=new T.MeshStandardMaterial({map,roughness:1,envMapIntensity:.15});
+    leaves.userData.metres=1.45;leaves.userData.exteriorSoil=true;
+    // Follow the new boundary instead of walling off the court-facing steps.
+    const centres=[];
+    for(const [x,z,w,d] of [[34.1,-20.73,1.5,15.24],[39.95,-13.75,10.2,1.5],[45.05,21.25,1.5,71.5]]){
+      const hedge=this.box(root,x,1.275,z,w,2.64,d,leaves);
+      hedge.name='East hedge';
+      const length=Math.max(w,d);
+      for(let i=.35;i<length;i+=.756)centres.push([x+(w>d?i-w/2:0),z+(w>d?0:i-d/2)]);
+    }
+    const geometry=new T.IcosahedronGeometry(1,1);
+    const crowns=new T.InstancedMesh(geometry,leaves,centres.length);
+    const pose=new T.Object3D();
+    centres.forEach(([x,z],i)=>{
+      pose.position.set(x+(random()-.5)*.22,2.5,z);
+      pose.scale.set(.72+random()*.13,.22+random()*.26,.63+random()*.12);
+      pose.updateMatrix();crowns.setMatrixAt(i,pose.matrix);
+    });
+    $('authored').setObject3D('east-hedge-crowns',crowns);
+  },
+  buildCourtAccess(root,paving){
+    const grass=scannedSurface('aerial_grass_rock',3.2,1,.38,true);
+    grass.userData.exteriorSoil=true;
+    const upper=-.045,lower=-1.15,run=3.15;
+    // TC's Plaza Supeno stands on its original slab (Y .013 to .085).
+    // Bring the support up to the plaza instead of sinking the whole hall
+    // through the grass banks of the recessed sports courts.
+    const west=3.25,east=30.8,south=-23.5,north=23.35;
+    const base=.01;
+    this.box(root,(-15.75+west)/2,(base+lower)/2,(north+south)/2,
+      west+15.75,base-lower,north-south,paving);
+    const bank=(a,b,c,d)=>{
+      const geometry=new T.BufferGeometry();
+      geometry.setAttribute('position',new T.Float32BufferAttribute([...a,...b,...c,...d],3));
+      geometry.setIndex([0,1,2,0,2,3]);
+      geometry.computeVertexNormals();
+      geometry.setAttribute('uv',new T.Float32BufferAttribute([a,b,c,d].flatMap(([x,,z])=>[x/3.2,z/3.2]),2));
+      const slope=new T.Mesh(geometry,grass);
+      slope.receiveShadow=true;
+      root.add(slope);
+    };
+    grass.side=T.DoubleSide;
+    for(const [z,direction] of [[north,-1],[south,1]]){
+      const bottom=z+direction*run;
+      bank([west,upper,z],[east,upper,z],[east-run,lower,bottom],[west,lower,bottom]);
+    }
+    bank([east,upper,south],[east,upper,north],[east-run,lower,north-run],[east-run,lower,south+run]);
+
+    // Two flights along the plaza's east edge, clear of both playing areas.
+    const risers=7,depth=.36;
+    for(const z of [-15,15]){
+      for(let i=0;i<risers-1;i++){
+        const top=base-(i+1)*(base-lower)/risers;
+        this.box(root,west+(i+.5)*depth,(top+lower)/2,z,depth+.01,top-lower,3.6,paving);
+      }
+    }
+  },
   buildEffects(){
     this.effectGroup=new T.Group();$('effects').setObject3D('hazard',this.effectGroup);
-    const fireMaterial=trainingFlameMaterial(), smokeMaterial=softSprite(true);
-    for(let i=0;i<9;i++){
-      const flame=new T.Sprite(fireMaterial);
-      flame.position.set(14.4+Math.sin(i*2)*.45,.81,27+Math.cos(i*2)*.99);
-      flame.scale.x=.75+(i%3)*.14;this.effectGroup.add(flame);this.flames.push(flame);
-    }
-    for(let i=0;i<16;i++){const puff=new T.Sprite(smokeMaterial);this.effectGroup.add(puff);this.smoke.push(puff);}
-    this.fireLight=new T.PointLight('#ff9a42',8,9,2);this.fireLight.position.set(14,1.2,27);this.effectGroup.add(this.fireLight);
-
+    this.effectGroup.visible=false;
+    const sites=[{x:FIRE.x,y:levels[0],z:FIRE.z,r:1.6}];
+    this.missionPlumes=[plumes(sites,false),plumes(sites,true)];
+    this.effectGroup.add(...this.missionPlumes);
+    this.fireLight=new T.PointLight('#ff973e',0,9,2);
+    this.el.object3D.add(this.fireLight);
   },
   buildSpray(){
     this.sprayGroup=new T.Group();this.sprayGroup.position.set(.3,-.35,-.8);this.sprayGroup.visible=false;this.eyes.object3D.add(this.sprayGroup);
@@ -364,7 +536,16 @@ AFRAME.registerComponent('rescue-game',{
     $('finished-route').textContent=this.upperDrill?'Kamu turun dari lantai 3 dan keluar menuju parkiran.':'Kamu meninggalkan kelas dan keluar menuju parkiran.';
   },
   objective(){
-    if(this.scenario)return this.state.phase==='complete'?'Pintu keluar tercapai':'Keluar menuju parkiran motor atau mobil';
+    if(this.scenario){
+      if(this.state.phase==='complete')return 'Pintu keluar tercapai';
+      if(this.scenario.level===2)return 'Ikuti Nara lewat jalur memutar';
+      if(this.scenario.level===3&&this.scenario.fires.some(fire=>this.state.fireStrengths?.[fire.id]!==0)){
+        if(!this.state.aparHeld)return 'Ikuti Nara ke APAR terdekat';
+        if(this.state.aparCharge<=0)return 'Ikuti Nara ke APAR pengganti';
+        if(this.nara?.route?.blockingFire)return 'Padamkan api yang menutup jalur';
+      }
+      return 'Keluar menuju parkiran motor atau mobil';
+    }
     if(this.state.phase==='complete')return 'Pintu keluar tercapai';
     if(this.position().y>levels[0]+.75)return 'Turuni tangga barat menuju lantai 1';
     if(!this.state.aparHeld)return 'Ambil APAR di kelas IF 104';
@@ -374,22 +555,27 @@ AFRAME.registerComponent('rescue-game',{
     if(this.scenario){
       if(this.state.phase==='complete')return 'Kamu tiba di pintu keluar latihan.';
       if(this.scenario.level===1)return 'Ikuti panah ke pintu keluar terdekat.';
-      if(this.scenario.level===2)return 'Pilih jalur keluar sendiri dan jaga jarak dari api.';
-      return 'Jaga jarak dari api. Kamu bisa mengambil APAR di dekat tangga atau di ujung koridor.';
+      if(this.scenario.level===3&&this.scenario.fires.some(fire=>this.state.fireStrengths?.[fire.id]!==0)){
+        if(!this.state.aparHeld)return APAR_HINTS.pickup;
+        if(this.state.aparCharge<=0)return APAR_HINTS.refill;
+        if(this.nara.route?.blockingFire)return APAR_HINTS.clear;
+      }
+      const exit=EXITS.find(exit=>exit.id===this.nara.route?.exit);
+      if(!exit)return 'Jauhi api dan kembali ke koridor yang masih bisa dilalui.';
+      const stair=STAIRS[this.nara.route.stairs[0]];
+      if(stair&&this.floor>1)return 'Ikuti saya lewat '+stair.label+' menuju '+exit.label+'. Jaga jarak dari api.';
+      return 'Ikuti saya menuju '+exit.label+'. Jaga jarak dari api.';
     }
     if(this.position().y>.96)return 'Turun lewat tangga barat. Ikuti bordes dan putaran tangga sampai lantai satu.';
     if(!this.state.aparHeld)return 'Ambil APAR di dinding kanan kelas IF 104.';
     if(this.state.fireExtinguished)return this.state.phase==='complete'?'Kamu sudah tiba di area parkir.':'Api padam. Ikuti panah menuju parkiran.';
     return 'Padamkan api di koridor timur. Arahkan semprotan ke dasar api.';
   },
-  // Where Nara's floor arrows lead: the APAR (also to refill), the fire, then the assembly point.
+  // Nara's guide leads to the APAR, the fire, then the assembly point.
   guideGoal(){
     const s=this.state;
     if(!['playing','paused'].includes(s.phase))return null;
-    if(this.scenario){
-      const arrows=LEVELS[this.scenario.level].arrows;
-      return arrows==='always'||(arrows==='help'&&this.helpUntil>performance.now())?'evacuate':null;
-    }
+    if(this.scenario)return LEVELS[this.scenario.level].arrows?'evacuate':null;
     if(!s.fireExtinguished&&(!s.aparHeld||s.aparCharge<=0))return 'apar';
     return s.fireExtinguished?'assembly':'fire';
   },
@@ -411,16 +597,74 @@ AFRAME.registerComponent('rescue-game',{
       mesh.removeFromParent();mesh.geometry.dispose();mesh.material.dispose();
     }
     this.scenarioPlumes=[];
+    this.scenarioFireTargets=[];
+    this.fireSpans=new Map();
+    this.fireLight.intensity=0;
+    markFireSites([]);
   },
   refreshFires(){
     this.clearScenarioFires();
-    const fires=this.scenario?activeFires(this.scenario,this.state):[];
-    const parts=fires.flatMap(f=>f.parts.map(part=>({...part,y:f.y})));
-    if(parts.length){
-      const sites=parts.map(p=>new T.Vector3(p.x,p.y,p.z));
-      this.scenarioPlumes=[plumes(sites,false),plumes(sites,true)];
-      this.el.object3D.add(...this.scenarioPlumes);
+    if(!this.scenario){markFireSites([...this.incident.sites,FIRE]);return;}
+    const sites=[];
+    // Stable IDs let a suppressed flame stay out when a scripted fire erupts.
+    const ambient=[...this.courtyardFires,...this.buildingFires].flatMap((site,index)=>{
+      const id='ambient-'+index,r=site.r??1.25;
+      const reserved=this.scenario.fires.some(incident=>Math.abs(site.y-incident.y)<1.6&&
+        incident.parts.some(part=>Math.hypot(site.x-part.x,site.z-part.z)<part.r+r+.7));
+      if(reserved||this.state.fireStrengths[id]===0)return [];
+      return [{id,y:site.y,heatStrength:.4,heatReach:1.35,
+        parts:[{x:site.x,y:site.y,z:site.z,r,h:site.h,wall:site.wall}]}];
+    });
+    const scripted=activeFires(this.scenario,this.state).map(fire=>({
+      ...fire,parts:fire.parts.map(part=>({...part,y:this.walkWorld.floorAt(part.x,part.z,fire.y),h:3.5}))
+    }));
+    this.scenarioFireTargets=[...ambient,...scripted];
+    for(const fire of this.scenarioFireTargets){
+      this.fireSpans.set(fire.id,sites.length);
+      sites.push(...fire.parts);
     }
+    markFireSites(sites);
+    this.scenarioPlumes=[plumes(sites,false),plumes(sites,true),plumes(this.roomSmokeSites,true)];
+    this.el.object3D.add(...this.scenarioPlumes);
+    for(const fire of this.scenarioFireTargets)this.updateFirePlumes(fire);
+  },
+  updateFirePlumes(fire){
+    const start=this.fireSpans.get(fire.id),strength=this.state.fireStrengths[fire.id]??1;
+    this.scenarioPlumes.slice(0,2).forEach((mesh,i)=>{
+      const perSite=i===0?6:3;
+      setPlumeStrength(mesh,start*perSite,fire.parts.length*perSite,strength);
+    });
+  },
+  updateScenarioFireLight(player){
+    let nearest=null,best=9,strength=0;
+    for(const fire of this.scenarioFireTargets){
+      if(Math.abs(fire.y-player.y)>1.6)continue;
+      for(const part of fire.parts){
+        const distance=Math.hypot(part.x-player.x,part.z-player.z);
+        if(distance>=best)continue;
+        best=distance;nearest={x:part.x,y:fire.y,z:part.z};
+        strength=this.state.fireStrengths[fire.id]??1;
+      }
+    }
+    this.fireLight.intensity=strength*(this.gentle?17:19+2.5*Math.sin(this.effectTime*5));
+    if(nearest)this.fireLight.position.set(nearest.x,nearest.y+1.2,nearest.z);
+    return nearest&&{...nearest,strength};
+  },
+  updateSmokeFog(player,site,dt){
+    const fog=this.el.object3D.fog;
+    const distance=site?Math.hypot(site.x-player.x,(site.y-player.y)*2,site.z-player.z):Infinity;
+    const exposure=Math.max(0,1-distance/10)*(site?.strength??1);
+    const limit=this.gentle?.105:.215;
+    let indoor=0;
+    if(this.scenario&&this.state.phase==='playing'){
+      for(const room of this.roomSmokeSites){
+        const gap=Math.hypot(room.x-player.x,(room.y-player.y)*4,room.z-player.z);
+        indoor=Math.max(indoor,1-gap/3.3);
+      }
+    }
+    const indoorLimit=this.gentle?.18:.37;
+    fog.density=T.MathUtils.damp(fog.density,this.clearDensity+Math.max(exposure*(limit-this.clearDensity),indoor*(indoorLimit-this.clearDensity)),2.2,dt);
+    fog.color.copy(this.clearFog).lerp(this.smokeFog,Math.min(1,(fog.density-this.clearDensity)*7));
   },
   updateGuide(time,active){
     const goal=this.guideGoal();
@@ -433,6 +677,41 @@ AFRAME.registerComponent('rescue-game',{
     const gap=this.guide.update(position,time/1000,this.gentle);
     // Wandered off the arrows: redraw them from the current position.
     if(gap>4.5&&time-this.guideRebuilt>1500){this.showGuide(goal);this.guideRebuilt=time;}
+  },
+  updateNara(time,dt){
+    if(this.scenario?.level>=2&&this.state.phase==='playing'){
+      this.el.camera.getWorldPosition(this.naraEyePosition);
+      this.el.camera.getWorldDirection(this.naraViewDirection);
+      const clearFire=this.scenario.level===3;
+      const exit=clearFire?this.scenario.nearest.exit:this.scenario.solution.exit;
+      const needsApar=clearFire&&(!this.state.aparHeld||this.state.aparCharge<=0)
+        &&this.scenario.fires.some(fire=>this.state.fireStrengths[fire.id]!==0);
+      const stations=needsApar?this.aparStations.map(station=>station.point):null;
+      this.nara.update(this.position(),activeFires(this.scenario,this.state),time,dt,this.naraEyePosition,this.naraViewDirection,{exit,clearFire,stations});
+    }else if(this.state.phase!=='paused'){
+      this.nara.reset();
+    }
+  },
+  interactionTarget(){
+    if(this.state.phase!=='playing')return null;
+    const robot=this.nara?.model;
+    if(this.scenario?.level>=2&&robot?.visible){
+      const eye=this.el.camera.getWorldPosition(this.naraEyePosition);
+      if(eye.distanceTo(robot.position)<=3.2)return 'nara';
+    }
+    const player=this.position();
+    if(!this.state.doorOpen&&player.y<.95&&distance(player,IF104_DOOR)<=3)return 'door';
+    return null;
+  },
+  askNara(requestVoice=false){
+    this.state.hints++;
+    const hint=this.missionHint();
+    const detourExit=this.scenario?.level===2?this.nara.route?.exit:null;
+    const reply=requestVoice?nextNaraReply(hint,this.lastNaraReply,detourExit):hint;
+    if(requestVoice)this.lastNaraReply=reply;
+    this.say(reply,requestVoice);
+    const goal=this.guideGoal();
+    if(goal)this.showGuide(goal);
   },
   snapTurn(angle){const before=this.position();this.rig.object3D.rotation.y+=angle;const after=this.position();this.rig.object3D.position.x+=before.x-after.x;this.rig.object3D.position.z+=before.z-after.z;},
   async action(action){
@@ -448,21 +727,30 @@ AFRAME.registerComponent('rescue-game',{
       }
       if(this.scenario)this.state=createEvacuationState();
       else this.prepareAparIncident();
-      if(this.scenario?.level>=2)this.loadAparStations();
-      this.state.phase='playing';this.helpUntil=0;this.refreshFires();this.gentle=$('gentle').checked;this.audioEnabled=$('audio-enabled').checked;this.setupAudio();this.say(this.scenario?this.missionHint():this.upperDrill?'Ikuti koridor ke barat. Di simpang belok kanan, lalu masuk tangga di kiri untuk turun.':'Alarm latihan berbunyi. Buka pintu kelas, tinggalkan barang, dan perhatikan jalur yang tersedia.');
+      if(!this.scenario||this.scenario.level>=2)this.loadAparStations();
+      this.state.phase='playing';this.lastNaraReply=null;this.refreshFires();this.gentle=$('gentle').checked;this.audioEnabled=$('audio-enabled').checked;this.setupAudio();
+      if(this.scenario?.level>=2){
+        this.captionUntil=0;
+        $('caption').hidden=true;
+        this.updateNara(performance.now(),0);
+      }
+      else this.say(this.scenario?this.missionHint():this.upperDrill?'Ikuti koridor ke barat. Di simpang belok kanan, lalu masuk tangga di kiri untuk turun.':'Alarm latihan berbunyi. Buka pintu kelas, tinggalkan barang, dan perhatikan jalur yang tersedia.');
     }else if(action==='restart'){
+      this.damageBorder.reset();
       this.setSpraying(false);this.state=createState();this.incident?.reset();this.powder.clear();this.warnedCollapse=false;this.turnHeld=false;this.resetStart();this.clearScenarioFires();this.guide.hide();this.doorAngle=0;this.effectTime=0;this.sprayTime=0;this.keys.clear();this.say('Saya Nara, karakter virtual untuk latihan ini. Tekan Mulai untuk memulai sesi baru.');
       const look=this.eyes.components['look-controls'];if(look){look.yawObject.rotation.y=0;look.pitchObject.rotation.x=0;}this.eyes.object3D.rotation.set(0,0,0);
     }else if(action==='pause'){
       if(this.state.phase==='playing')this.state.phase='paused';else if(this.state.phase==='paused')this.state.phase='playing';else return;this.keys.clear();this.setSpraying(false);
     }else if(action==='help'){
       if(this.state.phase==='ready')this.say('Saya Nara, karakter virtual untuk latihan ini, bukan petugas darurat. Tekan Mulai saat kamu siap.');
-      else{this.state.hints++;this.say(this.missionHint());this.helpUntil=performance.now()+20000;const goal=this.guideGoal();if(goal)this.showGuide(goal);}
-    }else if(action==='interact'){
-      if(this.nearbyApar()){this.pickupApar();return;}
+      else this.askNara();
+    }else if(action==='pickup-apar'){
+      this.pickupApar();return;
+    }else if(action==='interact'||action==='open-door'){
+      if(action==='interact'&&this.interactionTarget()==='nara'){this.askNara(true);return;}
       if(this.state.phase!=='playing'||this.position().y>levels[0]+.75)return;
       if(this.state.doorOpen)return;
-      if(distance(this.position(),{x:3.9,z:29.5})>3){this.say('Dekati pintu bertanda KELUAR untuk membukanya.');return;}
+      if(distance(this.position(),IF104_DOOR)>3){this.say('Dekati pintu bertanda KELUAR untuk membukanya.');return;}
       this.state.doorOpen=true;this.say('Pintu terbuka. Perhatikan area yang ditutup, lalu tentukan jalur alternatif.');
     }else if(action==='audio'){
       this.audioEnabled=!this.audioEnabled;$('audio-enabled').checked=this.audioEnabled;if(this.audioEnabled)this.setupAudio();
@@ -481,10 +769,13 @@ AFRAME.registerComponent('rescue-game',{
     if(this.gain){const now=this.audio.currentTime;this.gain.gain.cancelScheduledValues(now);this.gain.gain.setTargetAtTime(this.audioEnabled&&this.state.phase==='playing'?.025:0,now,.08);}
     $('audio-toggle').textContent=this.audioEnabled?'Audio aktif':'Audio mati';
   },
-  say(line){this.mixer?.speak(line);this.currentHint=line;this.captionUntil=performance.now()+9000;$('caption').hidden=false;$('nara-line').textContent=line;this.updateVR();},
+  say(line,requested=false){
+    if(requested||!(this.scenario?.level>=2))this.mixer?.speak(line);
+    this.currentHint=line;this.captionUntil=performance.now()+9000;$('caption').hidden=false;$('nara-line').textContent=line;this.updateVR();
+  },
   updateHealth(){
     const health=Math.ceil(this.state.health);
-    $('health-hud').hidden=this.state.phase!=='playing'||this.scenario?.level===1;
+    $('health-hud').hidden=this.state.phase!=='playing';
     if($('health').value!==health){
       $('health').value=health;
       $('health-value').textContent=health+'%';
@@ -495,11 +786,13 @@ AFRAME.registerComponent('rescue-game',{
   },
   advance(dt){
     const p=this.position();
-    const fires=this.scenario?activeFires(this.scenario,this.state):this.incident.targets
+    const fires=this.scenario?this.scenarioFireTargets:this.incident.targets
       .filter(target=>target.health>0&&Math.abs(target.p.y-p.y)<1.6)
-      .map(({p})=>({y:p.y,parts:[{x:p.x,z:p.z,r:.45}]}));
-    if(!this.scenario&&!this.state.fireExtinguished)fires.push({y:levels[0],parts:[{x:FIRE.x,z:FIRE.z,r:1.25}]});
+      .map(({p,health})=>({y:p.y,strength:health,parts:[{x:p.x,z:p.z,r:.45}]}));
+    if(!this.scenario&&!this.state.fireExtinguished)fires.push({y:levels[0],strength:this.state.fireStrength,parts:[{x:FIRE.x,z:FIRE.z,r:1.25}]});
+    const previousHealth=this.state.health;
     applyFireDamage(this.state,p,fires,dt);
+    if(this.state.health<previousHealth)this.damageBorder.hit();
     this.updateHealth();
     if(this.state.phase==='failed'){
       this.keys.clear();this.setSpraying(false);
@@ -513,10 +806,6 @@ AFRAME.registerComponent('rescue-game',{
     if(this.scenario){
       const events=advanceEvacuation(this.scenario,this.state,this.position());
       if(events.some(event=>event.type==='erupt'))this.refreshFires();
-      if(events.some(event=>event.type==='discover')){
-        this.say('Ada api di depan. Perhatikan jalur yang masih terbuka.');
-        const goal=this.guideGoal();if(goal)this.showGuide(goal);
-      }
       const complete=events.find(event=>event.type==='complete');
       if(complete){
         $('finished-route').textContent='Kamu tiba di '+complete.exit.label+'.';
@@ -546,8 +835,12 @@ AFRAME.registerComponent('rescue-game',{
   updateVR(){
     if(!$('vr-caption'))return;
     const prefix={ready:'PERSIAPAN',playing:'L'+this.floor+' / '+this.objective(),paused:'DIJEDA',failed:'NYAWA HABIS',complete:'SELESAI - '+timeLabel(this.state.elapsed)}[this.state.phase];
-    const compact=this.state.phase==='playing' && performance.now()>this.captionUntil;
-    $('vr-caption').setAttribute('value',compact?prefix:prefix+'\n'+this.currentHint);
+    const showPrompt=this.state.phase==='playing'&&this.currentInteraction==='nara';
+    const showHint=performance.now()<=this.captionUntil;
+    const compact=this.state.phase==='playing'&&!showHint&&!showPrompt;
+    $('vr-hud').setAttribute('position',this.state.phase==='playing'?'0 -.98 -1.8':'0 -.41 -1.8');
+    const hint=this.state.phase!=='playing'||showHint?'\n'+this.currentHint:'';
+    $('vr-caption').setAttribute('value',prefix+hint+(showPrompt?'\nA / X untuk bicara dengan Nara':''));
     $('vr-hud').querySelector('a-plane').setAttribute('height',compact?.34:.65);
     $('vr-caption').setAttribute('position',compact?'-.73 .11 .01':'-.73 .18 .01');
     $('vr-buttons').setAttribute('position',compact?'0 -.075 .02':'0 -.2 .02');
@@ -558,12 +851,16 @@ AFRAME.registerComponent('rescue-game',{
     this.doorAngle=T.MathUtils.damp(this.doorAngle,this.state.doorOpen?-Math.PI/2:0,8,dt);this.doorPivot.rotation.y=this.doorAngle;
     this.effectGroup.visible=!this.scenario&&this.state.phase!=='ready';
     if(this.incident)this.incident.root.visible=this.effectGroup.visible;
+    const inVR=this.el.is('vr-mode');
+    const sources=inVR?this.el.renderer.xr.getSession()?.inputSources:null;
+    const triggerPressed=rightTriggerPressed(sources);
+    if(inVR&&triggerPressed!==Boolean(this.xrTriggerPressed))this.setSpraying(triggerPressed,true);
+    this.xrTriggerPressed=triggerPressed;
     if(active){
       this.state.elapsed+=dt;this.effectTime+=dt;
       const camera=this.el.camera;
       camera.getWorldDirection(this.heading);this.heading.y=0;this.heading.normalize();
-      if(this.el.is('vr-mode')){
-        const sources=this.el.renderer.xr.getSession()?.inputSources;
+      if(inVR){
         const look=thumbstick(sources,'right').x;
         if(Math.abs(look)<.35)this.turnHeld=false;
         if(!this.turnHeld&&Math.abs(look)>.75){this.snapTurn(-Math.sign(look)*Math.PI/6);this.turnHeld=true;}
@@ -576,22 +873,35 @@ AFRAME.registerComponent('rescue-game',{
         if(forward||right){const direction=new T.Vector3();this.eyes.object3D.getWorldDirection(direction);direction.y=0;direction.normalize();const side=new T.Vector3(direction.z,0,-direction.x);const length=Math.hypot(forward,right);const step=direction.multiplyScalar(-forward).add(side.multiplyScalar(right)).multiplyScalar(1.8*dt/length);this.placePlayer(this.move(this.position(),step.x,step.z));}
       }
       const p=this.position();
-      for(const mesh of this.scenarioPlumes||[])mesh.material.uniforms.time.value=this.effectTime;
-      const nearest=this.scenario?activeFires(this.scenario,this.state)[0]:this.incident.update(this.state.elapsed,dt,p,this.gentle,site=>{
+      for(const [i,mesh] of (this.scenarioPlumes||[]).entries())mesh.material.uniforms.time.value=this.effectTime*(i===0&&this.gentle?.38:1);
+      const nearest=this.scenario?this.updateScenarioFireLight(p):this.incident.update(this.state.elapsed,dt,p,this.gentle,site=>{
         this.mixer?.collapse(site,p,this.heading);
         if(!this.warnedCollapse){this.warnedCollapse=true;this.say('Ada bagian plafon yang runtuh. Ikuti koridor menuju tangga barat.');}
       });
       const missionNear=!this.scenario&&!this.state.fireExtinguished && (!nearest || Math.hypot(FIRE.x-p.x,FIRE.y-p.y,FIRE.z-p.z)<Math.hypot(nearest.x-p.x,nearest.y-p.y,nearest.z-p.z));
       this.mixer?.update(missionNear?FIRE:nearest,p,this.heading);
+      this.updateSmokeFog(p,missionNear?{...FIRE,y:levels[0],strength:this.state.fireStrength}:nearest,dt);
       this.advance(dt);
       $('clock').textContent=timeLabel(this.state.elapsed);
       if(this.oscillator)this.oscillator.frequency.setTargetAtTime(770+150*Math.sin(this.effectTime*2.2),this.audio.currentTime,.1);
+    }else if(this.state.phase==='ready')this.updateSmokeFog(this.position(),null,dt);
+    this.damageBorder.update(dt,this.gentle);
+    this.updateNara(performance.now(),dt);
+    if(active&&this.scenario?.level===3&&this.currentObjective!==this.objective())this.updateUI();
+    this.updateGuide(time,this.state.phase==='playing');
+    const interaction=this.interactionTarget();
+    const canPickUpApar=Boolean(this.nearbyApar());
+    if(interaction!==this.currentInteraction||canPickUpApar!==this.canPickUpApar){
+      this.currentInteraction=interaction;
+      this.canPickUpApar=canPickUpApar;
+      const prompts=[];
+      if(interaction==='nara')prompts.push('Tekan <kbd>E</kbd> untuk bicara dengan Nara');
+      if(interaction==='door')prompts.push('Tekan <kbd>E</kbd> untuk membuka pintu');
+      if(canPickUpApar)prompts.push('Tekan <kbd>Q</kbd> untuk mengambil APAR');
+      $('interaction').hidden=!prompts.length;
+      $('interaction').innerHTML=prompts.join('<br>');
+      this.updateVR();
     }
-    this.updateGuide(time,active);
-    const nearApar=this.nearbyApar();
-    const nearDoor=active&&this.position().y<.95&&!this.state.doorOpen&&distance(this.position(),{x:3.9,z:29.5})<=3;
-    $('interaction').hidden=!nearApar&&!nearDoor;
-    if(nearApar||nearDoor)$('interaction').innerHTML=nearApar?'Tekan <kbd>E</kbd> untuk mengambil APAR':'Tekan <kbd>E</kbd> untuk membuka pintu';
     const target=active&&this.state.aparHeld?this.sprayTarget():null;
     $('aim-reticle').classList.toggle('aimed',Boolean(target));
     const previousStrength=this.state.fireStrength,used=Math.min(dt,this.state.aparCharge);
@@ -601,9 +911,11 @@ AFRAME.registerComponent('rescue-game',{
     if(emitting){
       if(target && target!=='mission'){
         if(this.scenario){
-          if(extinguishFire(this.state,target,used)){
-            this.refreshFires();
-            this.say('Api padam. Lanjutkan evakuasi.');
+          const extinguished=extinguishFire(this.state,target,used);
+          this.updateFirePlumes(target);
+          if(extinguished){
+            this.scenarioFireTargets=this.scenarioFireTargets.filter(fire=>fire!==target);
+            this.say(target.heatStrength?'Api padam.':'Api padam. Lanjutkan evakuasi.');
           }
         }else this.incident.setHealth(target,Math.max(0,target.health-used/2.4));
       }
@@ -617,16 +929,18 @@ AFRAME.registerComponent('rescue-game',{
       this.say(this.scenario?'APAR habis. Isi ulang di salah satu tempat APAR.':'APAR habis. Kembali ke tempat APAR di kelas untuk mengisi ulang.');
       this.updateUI();
     }
-    const strength=this.scenario?0:this.state.fireStrength;
-    animateTrainingFlame(this.flames[0].material,this.effectTime*(this.gentle?.4:1));
-    this.fireLight.intensity=8*strength;
-    if(this.smoke.length)this.smoke[0].material.opacity=.2*strength;
-    for(let i=0;i<this.smoke.length;i++){
-      const age=(this.effectTime*.3+i/this.smoke.length)%1,puff=this.smoke[i];puff.position.set(14.3+Math.sin(i*4+age*2)*(.5+age),.6+age*3,27+Math.cos(i*3)*(.5+age));puff.scale.setScalar(.5+age*2);puff.visible=!this.gentle||i<4;
+    if(this.effectGroup.visible){
+      const strength=this.state.fireStrength;
+      this.missionPlumes.forEach((mesh,i)=>{
+        mesh.material.uniforms.time.value=this.effectTime*(i===0&&this.gentle?.38:1);
+        if(mesh.geometry.attributes.strength.array[0]!==Math.fround(strength)){
+          setPlumeStrength(mesh,0,mesh.geometry.instanceCount,strength);
+        }
+      });
+      this.fireLight.position.set(FIRE.x,levels[0]+1.2,FIRE.z);
+      this.fireLight.intensity=13*strength;
     }
-    for(const puff of this.smoke)puff.visible=strength>0&&puff.visible;
-    for(let i=0;i<this.flames.length;i++){const flame=this.flames[i];flame.visible=strength>0;flame.scale.y=(this.gentle?1:.8+.25*Math.sin(this.effectTime*5+i*2))*strength;}
 
   },
-  remove(){window.removeEventListener('keydown',this.keyDown);window.removeEventListener('keyup',this.keyUp);window.removeEventListener('pointerup',this.pointerUp);this.el.canvas?.removeEventListener('pointerdown',this.canvasDown);if(this.audio)this.audio.close();}
+  remove(){window.removeEventListener('keydown',this.keyDown);window.removeEventListener('keyup',this.keyUp);window.removeEventListener('pointerup',this.pointerUp);this.el.canvas?.removeEventListener('pointerdown',this.canvasDown);this.damageBorder.dispose();if(this.audio)this.audio.close();}
 });

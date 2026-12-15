@@ -10,4 +10,6 @@ Peta warna, normal OpenGL, dan kekasaran memakai aset CC0 Poly Haven. Versi loka
 
 Bayangan kontak dibuat untuk proyek ini. Panorama memberikan pencahayaan dan refleksi latar. Foto panorama diambil di Kloofendal.
 
+Peta warna dan normal paving block halaman dibuat secara prosedural untuk proyek ini.
+
 Permukaan parkiran dan lapangan memakai [Asphalt 04](https://polyhaven.com/a/asphalt_04) dan [Brown Mud 02](https://polyhaven.com/a/brown_mud_02) dari Poly Haven (CC0). Foto tekstur disertakan di model Blender dan GLB eksterior.

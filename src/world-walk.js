@@ -1,4 +1,4 @@
-import {COURTYARD} from './building-map.mjs';
+import {IF104_DOOR} from './building-map.mjs';
 const T=AFRAME.THREE;
 const cellSize=3;
 const key=(x,z)=>Math.floor(x/cellSize)+','+Math.floor(z/cellSize);
@@ -12,7 +12,7 @@ export class WorldWalk {
     for(const root of roots){
       root.updateWorldMatrix(true,true);
       root.traverseVisible(mesh=>{
-        if(!mesh.isMesh || mesh.parent===door || mesh.material.name==='Leaf sprays' || mesh.material.name?.startsWith('Scorched foliage'))return;
+        if(!mesh.isMesh || mesh.userData.decoration || mesh.parent===door || mesh.material.name==='Leaf sprays' || mesh.material.name?.startsWith('Scorched foliage'))return;
         const g=mesh.geometry,pos=g.attributes.position,ix=g.index;
         const vertex=i=>new T.Vector3().fromBufferAttribute(pos,ix?ix.getX(i):i).applyMatrix4(mesh.matrixWorld);
         for(let i=0;i<(ix?.count??pos.count);i+=3){
@@ -42,7 +42,7 @@ export class WorldWalk {
         }
       }
     }
-    if(this.door && Math.abs(origin.x-3.9)<range+2 && Math.abs(origin.z-29.5)<range+2){
+    if(this.door && Math.abs(origin.x-IF104_DOOR.x)<range+2 && Math.abs(origin.z-IF104_DOOR.z)<range+2){
       this.door.updateWorldMatrix(true,true);this.doorRay.ray.copy(this.ray);this.doorRay.far=nearest;
       const hit=this.doorRay.intersectObject(this.door,true)[0];if(hit)nearest=hit.distance;
     }
@@ -53,14 +53,18 @@ export class WorldWalk {
     const x=p.x+dx,z=p.z+dz;
     this.ray.direction.set(dx/length,0,dz/length);
     const reach=length+.14;
-    const ahead=this.cells.get(key(p.x+this.ray.direction.x*reach,p.z+this.ray.direction.z*reach))||[];
+    // A chair side can be just before a grid boundary while the clearance
+    // probe reaches into the next cell. Check the whole short axis step.
+    const start=key(p.x,p.z),end=key(p.x+this.ray.direction.x*reach,p.z+this.ray.direction.z*reach);
+    const ahead=this.cells.get(end)||[];
+    const obstacles=start===end?ahead:ahead.concat(this.cells.get(start)||[]);
     for(const h of [.46,1.34]){
       this.ray.origin.set(p.x,p.y+h,p.z);
-      for(const t of ahead){
+      for(const t of obstacles){
         if(t.floor||t.min>p.y+h||t.max<p.y+h)continue;
         if(this.ray.intersectTriangle(t.a,t.b,t.c,false,this.hit)&&this.hit.distanceTo(this.ray.origin)<=reach)return p;
       }
-      if(Math.abs(x-3.9)<2.5&&Math.abs(z-29.5)<2.5){
+      if(this.door&&Math.abs(x-IF104_DOOR.x)<2.5&&Math.abs(z-IF104_DOOR.z)<2.5){
         this.door.updateWorldMatrix(true,true);this.doorRay.ray.copy(this.ray);this.doorRay.far=reach;
         if(this.doorRay.intersectObject(this.door,true).length)return p;
       }
@@ -74,8 +78,6 @@ export class WorldWalk {
     // No stepping off ledges outside the stairwells (their treads have seams).
     const stairwell=x>-32.6&&x<-20&&Math.abs(z)>15.3&&Math.abs(z)<21;
     if(!stairwell&&(!Number.isFinite(y)||y<p.y-.45))return p;
-    // The courtyard basin is closed in the drill; the raised platform stays reachable.
-    if(p.y<2&&x>COURTYARD.x0&&x<COURTYARD.x1&&z>COURTYARD.z0&&z<COURTYARD.z1&&!(y>-.3))return p;
     return {x,z,y:Number.isFinite(y)?Math.max(p.y-.22,y):Math.max(0,p.y-.22)};
   }
   // Highest walkable surface just below y, e.g. the stair tread under a guide arrow.
