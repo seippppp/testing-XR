@@ -62,6 +62,7 @@ AFRAME.registerComponent('rescue-game',{
       entity.addEventListener('model-error',()=>{$('load-error').textContent='Gagal memuat '+entity.getAttribute('gltf-model')+'. Muat ulang halaman.';});
     }
 
+    this.audioEnabled=$('audio-enabled').checked;
     this.buildRoom();weatherBuilding($('authored').getObject3D('training-room'));this.buildEffects();this.buildSpray();this.buildMarkers();this.buildVRButtons();
     this.el.addEventListener('renderstart',()=>this.onModel(),{once:true});
     this.onModel();this.resetStart();this.updateUI();
@@ -87,14 +88,15 @@ AFRAME.registerComponent('rescue-game',{
       button.addEventListener('pointerdown',e=>{e.preventDefault();button.setPointerCapture(e.pointerId);this.keys.add(key);});
       for(const event of ['pointerup','pointercancel','lostpointercapture'])button.addEventListener(event,()=>this.keys.delete(key));
     }
-    $('audio-enabled').addEventListener('change',()=>{this.audioEnabled=$('audio-enabled').checked;this.updateAudio();});
+    $('audio-enabled').addEventListener('change',()=>{this.audioEnabled=$('audio-enabled').checked;this.updateAudio();this.updateVR();});
     $('gentle').checked=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    $('gentle').addEventListener('change',()=>this.gentle=$('gentle').checked);
+    $('gentle').addEventListener('change',()=>{this.gentle=$('gentle').checked;this.updateVR();});
     this.el.addEventListener('enter-vr',()=>{document.body.classList.add('vr');$('vr-hud').setAttribute('visible',true);$('right-hand').object3D.add(this.sprayGroup);this.sprayGroup.position.set(0,-.15,-.25);this.updateUI();});
     this.el.addEventListener('exit-vr',()=>{document.body.classList.remove('vr');$('vr-hud').setAttribute('visible',false);this.setSpraying(false);this.eyes.object3D.add(this.sprayGroup);this.sprayGroup.position.set(.3,-.35,-.8);if(this.state.phase==='playing')this.action('pause');this.updateUI();});
     for(const id of ['left-hand','right-hand']){
       $(id).addEventListener('bbuttondown',()=>this.action('pause'));$(id).addEventListener('ybuttondown',()=>this.action('pause'));
-      const requestHelp=()=>this.action(this.interactionTarget()==='nara'?'interact':'help');
+      $(id).addEventListener('gripdown',()=>{if(this.nearbyApar())this.action('pickup-apar');});
+      const requestHelp=()=>this.action(this.interactionTarget()?'interact':'help');
       $(id).addEventListener('abuttondown',requestHelp);$(id).addEventListener('xbuttondown',requestHelp);
     }
   },
@@ -327,7 +329,7 @@ AFRAME.registerComponent('rescue-game',{
     if(held){
       const percent=Math.ceil(this.state.aparCharge/APAR_CAPACITY*100);
       const label=this.state.aparCharge<=0?'APAR HABIS':`APAR ${percent}% · arahkan ke dasar api`;
-      if($('apar-status').textContent!==label)$('apar-status').textContent=label;
+      if($('apar-status').textContent!==label){$('apar-status').textContent=label;this.updateVRStatus();}
     }
   },
   material(color,roughness=.85){return new T.MeshStandardMaterial({color,roughness});},
@@ -506,8 +508,30 @@ AFRAME.registerComponent('rescue-game',{
   },
   buildVRButtons(){
     this.vrButtons=[];
-    for(const [index,action]of ['start','pause','help','restart','audio'].entries()){
-      const button=document.createElement('a-plane');button.setAttribute('width','.28');button.setAttribute('height','.15');button.setAttribute('position',`${(index-2)*.31} 0 0`);button.setAttribute('material','shader: flat; color: #386054');button.classList.add('interactive');button.addEventListener('click',()=>this.action(action));const label=this.text(button,action,0,0,.005,.27);$('vr-buttons').appendChild(button);this.vrButtons.push({button,label,action});
+    const choices=['start-floor','difficulty'].flatMap((id,row)=>
+      Array.from($(id).options,(option,index)=>({
+        id,value:option.value,title:(row?'LEVEL ':'LANTAI ')+option.value.replace('evac-',''),
+        position:`${(index-1)*.46} ${row?0:.21} 0`
+      }))
+    );
+    for(const item of [...choices,...['start','pause','help','restart','audio','gentle'].map(action=>({action}))]){
+      const button=document.createElement('a-plane');
+      const width=(item.id||['start','audio','gentle'].includes(item.action)) ? .41 : .28;
+      button.setAttribute('width',width);
+      button.setAttribute('height',.16);
+      button.setAttribute('material','shader: flat; color: #386054');
+      button.addEventListener('click',()=>{
+        if(!button.classList.contains('interactive'))return;
+        if(!item.id)return this.action(item.action);
+        const select=$(item.id);
+        if(this.state.phase!=='ready'||select.value===item.value)return;
+        select.value=item.value;
+        select.dispatchEvent(new Event('change'));
+      });
+      const label=this.text(button,item.title||item.action,0,0,.005,width);
+      label.setAttribute('wrap-count',item.id?10:item.action==='gentle'?13:9);
+      $('vr-buttons').appendChild(button);
+      this.vrButtons.push({...item,button,label});
     }
   },
   position(){const p=new T.Vector3();this.eyes.object3D.getWorldPosition(p);return{x:p.x,y:this.rig.object3D.position.y,z:p.z};},
@@ -752,6 +776,10 @@ AFRAME.registerComponent('rescue-game',{
       if(this.state.doorOpen)return;
       if(distance(this.position(),IF104_DOOR)>3){this.say('Dekati pintu bertanda KELUAR untuk membukanya.');return;}
       this.state.doorOpen=true;this.say('Pintu terbuka. Perhatikan area yang ditutup, lalu tentukan jalur alternatif.');
+    }else if(action==='gentle'){
+      $('gentle').checked=!$('gentle').checked;
+      $('gentle').dispatchEvent(new Event('change'));
+      return;
     }else if(action==='audio'){
       this.audioEnabled=!this.audioEnabled;$('audio-enabled').checked=this.audioEnabled;if(this.audioEnabled)this.setupAudio();
     }
@@ -779,6 +807,7 @@ AFRAME.registerComponent('rescue-game',{
     if($('health').value!==health){
       $('health').value=health;
       $('health-value').textContent=health+'%';
+      this.updateVRStatus();
     }
     const bar=$('vr-health');
     bar.object3D.visible=!$('health-hud').hidden;
@@ -832,19 +861,69 @@ AFRAME.registerComponent('rescue-game',{
     if(phase==='failed')$('summary').textContent='Durasi '+timeLabel(this.state.elapsed);
     this.updateHealth();this.updateAparUI();this.updateVR();
   },
+  updateVRStatus(){
+    if(!this.el.is('vr-mode')||this.state.phase!=='playing')return;
+    const status=['Lantai '+this.floor,$('clock').textContent,'Nyawa '+$('health-value').textContent];
+    if(!$('apar-status').hidden)status.push($('apar-status').textContent.split(' \u00b7 ')[0]);
+    const line=status.join('   |   ');
+    if(line!==this.vrStatus){
+      this.vrStatus=line;
+      $('vr-status').setAttribute('value',line);
+    }
+  },
   updateVR(){
     if(!$('vr-caption'))return;
-    const prefix={ready:'PERSIAPAN',playing:'L'+this.floor+' / '+this.objective(),paused:'DIJEDA',failed:'NYAWA HABIS',complete:'SELESAI - '+timeLabel(this.state.elapsed)}[this.state.phase];
-    const showPrompt=this.state.phase==='playing'&&this.currentInteraction==='nara';
-    const showHint=performance.now()<=this.captionUntil;
-    const compact=this.state.phase==='playing'&&!showHint&&!showPrompt;
-    $('vr-hud').setAttribute('position',this.state.phase==='playing'?'0 -.98 -1.8':'0 -.41 -1.8');
-    const hint=this.state.phase!=='playing'||showHint?'\n'+this.currentHint:'';
-    $('vr-caption').setAttribute('value',prefix+hint+(showPrompt?'\nA / X untuk bicara dengan Nara':''));
-    $('vr-hud').querySelector('a-plane').setAttribute('height',compact?.34:.65);
-    $('vr-caption').setAttribute('position',compact?'-.73 .11 .01':'-.73 .18 .01');
-    $('vr-buttons').setAttribute('position',compact?'0 -.075 .02':'0 -.2 .02');
-    for(const item of this.vrButtons||[]){const labels={start:'MULAI',pause:this.state.phase==='paused'?'LANJUT':'JEDA',help:'BANTU',restart:'ULANG',audio:this.audioEnabled?'SENYAP':'AUDIO'};const visible=({ready:['start'],playing:['pause'],paused:['pause','help','audio','restart'],complete:['restart'],failed:['restart']})[this.state.phase].includes(item.action);item.label.setAttribute('value',labels[item.action]);if(this.state.phase==='playing'||this.state.phase==='ready'||['complete','failed'].includes(this.state.phase))item.button.setAttribute('position','0 0 0');else item.button.setAttribute('position',((['pause','help','audio','restart'].indexOf(item.action)-1.5)*.31)+' 0 0');item.button.setAttribute('visible',visible);item.button.classList.toggle('interactive',this.el.is('vr-mode')&&visible);}
+    const phase=this.state.phase,ready=phase==='ready',playing=phase==='playing';
+    const lines=[];
+    if(ready){
+      lines.push('NARA RESCUE  /  Evakuasi kebakaran',
+        'Pilih lantai dan level dengan trigger.',
+        'Level '+$('difficulty').value+' - '+$('difficulty').selectedOptions[0].textContent,
+        $('intro-route').textContent,
+        'Stik kiri untuk berjalan, stik kanan untuk berputar.');
+    }else if(playing){
+      lines.push(this.objective());
+      if(performance.now()<=this.captionUntil)lines.push('Nara: '+this.currentHint);
+      if(this.currentInteraction==='nara')lines.push('A / X untuk bicara dengan Nara');
+      if(this.currentInteraction==='door')lines.push('A / X untuk membuka pintu');
+      if(this.canPickUpApar)lines.push('Grip untuk mengambil APAR');
+      if(this.state.aparHeld&&this.state.aparCharge>0)lines.push('Bidik dasar api dan tahan trigger kanan.');
+    }else if(phase==='paused'){
+      lines.push($('pause-dialog').querySelector('h2').textContent,
+        $('pause-dialog').querySelector('p').textContent,this.objective(),$('clock').textContent);
+    }else{
+      lines.push($('result-title').textContent,$('finished-route').textContent,
+        $('summary').textContent,$('complete-dialog').querySelector('p:last-of-type').textContent);
+    }
+    const caption=lines.join('\n')
+      .replace(/Spasi(?: atau tombol Semprot| atau trigger kanan di VR|, tombol Semprot, atau trigger kanan di VR)?/g,'trigger kanan')
+      .replace(/\bQ\b(?: atau laser di VR)?/g,'Grip').replace(/tekan E\b/g,'tekan A / X');
+    $('vr-status').setAttribute('visible',playing);
+    this.updateVRStatus();
+    const compact=playing&&lines.length===1;
+    const height=ready?1.32:compact?.42:.84;
+    $('vr-hud').setAttribute('position',ready?'0 -.09 -1.8':playing?'0 -.96 -1.8':'0 -.24 -1.8');
+    $('vr-hud').querySelector('a-plane').setAttribute('height',height);
+    $('vr-caption').setAttribute('value',caption);
+    $('vr-caption').setAttribute('position',`-.73 ${height/2-(playing?.145:.08)} .01`);
+    $('vr-status').setAttribute('position',`0 ${height/2-.065} .01`);
+    $('vr-health').setAttribute('position',`0 ${height/2+.04} .02`);
+    $('vr-buttons').setAttribute('position',ready?'0 -.25 .02':`0 ${.12-height/2} .02`);
+    const labels={start:this.loaded?'MULAI':'MEMUAT',pause:phase==='paused'?'LANJUT':'JEDA',help:'BANTU',
+      restart:'ULANG',audio:this.audioEnabled?'AUDIO ON':'AUDIO OFF',gentle:this.gentle?'EFEK RINGAN':'EFEK NORMAL'};
+    const actions={ready:['audio','start','gentle'],playing:['pause'],paused:['pause','help','audio','restart'],complete:['restart'],failed:['restart']}[phase];
+    for(const item of this.vrButtons||[]){
+      const {button,label,action,id}=item;
+      const visible=id?ready:actions.includes(action);
+      button.setAttribute('visible',visible);
+      button.classList.toggle('interactive',this.el.is('vr-mode')&&visible&&(action!=='start'||this.loaded));
+      if(!visible)continue;
+      const selected=id&&$(id).value===item.value;
+      button.setAttribute('material','color',selected?'#a9e7a1':'#386054');
+      label.setAttribute('color',selected?'#122526':'#efffed');
+      label.setAttribute('value',item.title||labels[action]);
+      button.setAttribute('position',item.position||(ready?`${(actions.indexOf(action)-1)*.46} -.23 0`:`${(actions.indexOf(action)-(actions.length-1)/2)*.37} 0 0`));
+    }
   },
   tick(time,delta){
     if(!this.loaded)return;if(performance.now()>this.captionUntil&&!$('caption').hidden){$('caption').hidden=true;this.updateVR();}const dt=Math.min((delta||0)/1000,.05);const active=this.state.phase==='playing';
@@ -882,7 +961,8 @@ AFRAME.registerComponent('rescue-game',{
       this.mixer?.update(missionNear?FIRE:nearest,p,this.heading);
       this.updateSmokeFog(p,missionNear?{...FIRE,y:levels[0],strength:this.state.fireStrength}:nearest,dt);
       this.advance(dt);
-      $('clock').textContent=timeLabel(this.state.elapsed);
+      const clock=timeLabel(this.state.elapsed);
+      if($('clock').textContent!==clock){$('clock').textContent=clock;this.updateVRStatus();}
       if(this.oscillator)this.oscillator.frequency.setTargetAtTime(770+150*Math.sin(this.effectTime*2.2),this.audio.currentTime,.1);
     }else if(this.state.phase==='ready')this.updateSmokeFog(this.position(),null,dt);
     this.damageBorder.update(dt,this.gentle);

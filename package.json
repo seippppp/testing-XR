@@ -5,7 +5,7 @@
   "scripts": {
     "start": "node tools/serve.mjs",
     "validate": "node tools/validate-assets.mjs",
-    "test": "node --test src/scenario.test.mjs",
+    "test": "node --test src/scenario.test.mjs src/vr-menu.test.mjs",
     "quest": "node tools/quest.mjs"
   },
   "devDependencies": {
