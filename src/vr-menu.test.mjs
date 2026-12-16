@@ -53,6 +53,11 @@ test('Quest menu selects every floor and level and shows the active drill',async
   get('health-value').textContent='87%';
   get('apar-status').textContent='APAR 65% \u00b7 arahkan ke dasar api';
   game.updateVR();
+  assert.equal(get('vr-caption').value,game.controlLegend(true));
+  assert.equal(game.objective(),game.controlLegend());
+  game.say('Ikuti Nara menuju pintu keluar.');
+  assert.equal(get('caption').hidden,true);
+  assert.equal(game.guideGoal(),null);
   assert.match(get('vr-status').value,/01:05.*87%.*APAR 65%$/);
   assert.ok(!button('LEVEL 2').classList.contains('interactive'));
   assert.ok(button('pause').classList.contains('interactive'));

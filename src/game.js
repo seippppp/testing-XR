@@ -328,7 +328,7 @@ AFRAME.registerComponent('rescue-game',{
     $('aim-reticle').hidden=!held||!active||this.state.aparCharge<=0;
     if(held){
       const percent=Math.ceil(this.state.aparCharge/APAR_CAPACITY*100);
-      const label=this.state.aparCharge<=0?'APAR HABIS':`APAR ${percent}% · arahkan ke dasar api`;
+      const label=this.state.aparCharge<=0?'APAR HABIS':this.scenario?.level===3?`APAR ${percent}%`:`APAR ${percent}% · arahkan ke dasar api`;
       if($('apar-status').textContent!==label){$('apar-status').textContent=label;this.updateVRStatus();}
     }
   },
@@ -550,7 +550,7 @@ AFRAME.registerComponent('rescue-game',{
       this.rig.object3D.rotation.y=spawn.yaw;
       this.placePlayer(spawn);
       this.floor=floorNumber(spawn.y);
-      $('intro-route').textContent=roomLabel+' - '+LEVELS[level].summary;
+      $('intro-route').textContent=roomLabel+' - '+(level===3?this.controlLegend():LEVELS[level].summary);
       return;
     }
     this.rig.object3D.rotation.y=this.upperDrill?Math.PI/2:-.31;
@@ -559,15 +559,15 @@ AFRAME.registerComponent('rescue-game',{
     $('intro-route').textContent=this.upperDrill?'Turun ke IF 104, ambil APAR, lalu padamkan api yang menutup koridor timur.':'Ambil APAR di kelas, padamkan api di koridor timur, lalu menuju titik kumpul.';
     $('finished-route').textContent=this.upperDrill?'Kamu turun dari lantai 3 dan keluar menuju parkiran.':'Kamu meninggalkan kelas dan keluar menuju parkiran.';
   },
+  controlLegend(vr=false){
+    return vr?'Stik kiri: jalan | Stik kanan: putar | A/X: aksi\nGrip: APAR | Trigger kanan: semprot | B/Y: jeda'
+      :'WASD: jalan | E: aksi | Q: APAR | Spasi: semprot | P: jeda';
+  },
   objective(){
     if(this.scenario){
       if(this.state.phase==='complete')return 'Pintu keluar tercapai';
       if(this.scenario.level===2)return 'Ikuti Nara lewat jalur memutar';
-      if(this.scenario.level===3&&this.scenario.fires.some(fire=>this.state.fireStrengths?.[fire.id]!==0)){
-        if(!this.state.aparHeld)return 'Ikuti Nara ke APAR terdekat';
-        if(this.state.aparCharge<=0)return 'Ikuti Nara ke APAR pengganti';
-        if(this.nara?.route?.blockingFire)return 'Padamkan api yang menutup jalur';
-      }
+      if(this.scenario.level===3)return this.controlLegend();
       return 'Keluar menuju parkiran motor atau mobil';
     }
     if(this.state.phase==='complete')return 'Pintu keluar tercapai';
@@ -799,6 +799,11 @@ AFRAME.registerComponent('rescue-game',{
   },
   say(line,requested=false){
     if(requested||!(this.scenario?.level>=2))this.mixer?.speak(line);
+    if(this.scenario?.level===3){
+      this.captionUntil=0;
+      $('caption').hidden=true;
+      return;
+    }
     this.currentHint=line;this.captionUntil=performance.now()+9000;$('caption').hidden=false;$('nara-line').textContent=line;this.updateVR();
   },
   updateHealth(){
@@ -874,13 +879,15 @@ AFRAME.registerComponent('rescue-game',{
   updateVR(){
     if(!$('vr-caption'))return;
     const phase=this.state.phase,ready=phase==='ready',playing=phase==='playing';
+    const legendOnly=this.scenario?.level===3;
     const lines=[];
     if(ready){
       lines.push('NARA RESCUE  /  Evakuasi kebakaran',
         'Pilih lantai dan level dengan trigger.',
         'Level '+$('difficulty').value+' - '+$('difficulty').selectedOptions[0].textContent,
-        $('intro-route').textContent,
-        'Stik kiri untuk berjalan, stik kanan untuk berputar.');
+        ...(legendOnly?[this.scenario.roomLabel,this.controlLegend(true)]:[$('intro-route').textContent,'Stik kiri untuk berjalan, stik kanan untuk berputar.']));
+    }else if(playing&&legendOnly){
+      lines.push(this.controlLegend(true));
     }else if(playing){
       lines.push(this.objective());
       if(performance.now()<=this.captionUntil)lines.push('Nara: '+this.currentHint);
@@ -890,7 +897,7 @@ AFRAME.registerComponent('rescue-game',{
       if(this.state.aparHeld&&this.state.aparCharge>0)lines.push('Bidik dasar api dan tahan trigger kanan.');
     }else if(phase==='paused'){
       lines.push($('pause-dialog').querySelector('h2').textContent,
-        $('pause-dialog').querySelector('p').textContent,this.objective(),$('clock').textContent);
+        $('pause-dialog').querySelector('p').textContent,legendOnly?this.controlLegend(true):this.objective(),$('clock').textContent);
     }else{
       lines.push($('result-title').textContent,$('finished-route').textContent,
         $('summary').textContent,$('complete-dialog').querySelector('p:last-of-type').textContent);
@@ -901,7 +908,7 @@ AFRAME.registerComponent('rescue-game',{
     $('vr-status').setAttribute('visible',playing);
     this.updateVRStatus();
     const compact=playing&&lines.length===1;
-    const height=ready?1.32:compact?.42:.84;
+    const height=ready?1.32:compact?(legendOnly?.51:.42):.84;
     $('vr-hud').setAttribute('position',ready?'0 -.09 -1.8':playing?'0 -.96 -1.8':'0 -.24 -1.8');
     $('vr-hud').querySelector('a-plane').setAttribute('height',height);
     $('vr-caption').setAttribute('value',caption);
@@ -967,7 +974,6 @@ AFRAME.registerComponent('rescue-game',{
     }else if(this.state.phase==='ready')this.updateSmokeFog(this.position(),null,dt);
     this.damageBorder.update(dt,this.gentle);
     this.updateNara(performance.now(),dt);
-    if(active&&this.scenario?.level===3&&this.currentObjective!==this.objective())this.updateUI();
     this.updateGuide(time,this.state.phase==='playing');
     const interaction=this.interactionTarget();
     const canPickUpApar=Boolean(this.nearbyApar());
@@ -978,7 +984,7 @@ AFRAME.registerComponent('rescue-game',{
       if(interaction==='nara')prompts.push('Tekan <kbd>E</kbd> untuk bicara dengan Nara');
       if(interaction==='door')prompts.push('Tekan <kbd>E</kbd> untuk membuka pintu');
       if(canPickUpApar)prompts.push('Tekan <kbd>Q</kbd> untuk mengambil APAR');
-      $('interaction').hidden=!prompts.length;
+      $('interaction').hidden=this.scenario?.level===3||!prompts.length;
       $('interaction').innerHTML=prompts.join('<br>');
       this.updateVR();
     }

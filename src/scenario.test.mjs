@@ -146,7 +146,7 @@ test('Nara appears in front of the camera and moves and turns smoothly when rero
   assert.equal(nara.route.stairs[0],blocked.solution.stairs[0]);
   const start={...model.position};
   const facingPlayer=player=>Math.atan2(player.x-model.position.x,player.z-model.position.z);
-  assert.equal(start.x,eye.x+1.6);
+  assert.equal(start.x,eye.x+2.6);
   assert.equal(start.z,eye.z);
   assert.equal(model.rotation.y,facingPlayer(blocked.spawn));
   assert.ok(Math.abs(model.position.y+.426-(eyeY-.15))<1e-6);
@@ -439,5 +439,23 @@ test('the IF 101 passage completes drills beyond the parking steps when its exit
     }
     assert.equal(state.phase,'complete');
     assert.equal(state.exit,level===2?scenario.solution.exit:exit.id);
+  }
+});
+
+test('Nara keeps two metres of clearance while approached on both guided levels',()=>{
+  for(const level of [2,3]){
+    const model={rotation:{},position:{set(x,y,z){Object.assign(this,{x,y,z});}}};
+    const nara=new NaraGuide(model);
+    const scenario=planScenario({floor:3,level,random:()=>0});
+    const fires=activeFires(scenario,createEvacuationState());
+    let player={...scenario.spawn};
+    for(let i=0;i<90;i++){
+      const eye={...player,y:player.y+1.6};
+      nara.update(player,fires,i*50,.05,eye,{x:1,z:0},{clearFire:level===3,exit:scenario.solution.exit});
+      const dx=model.position.x-eye.x,dz=model.position.z-eye.z;
+      const gap=Math.hypot(dx,dz);
+      assert.ok(gap>=2-1e-6);
+      player={...player,x:player.x+.09*dx/gap,z:player.z+.09*dz/gap};
+    }
   }
 });
