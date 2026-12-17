@@ -236,7 +236,15 @@ AFRAME.registerComponent('rescue-game',{
       hitbox.setAttribute('material','opacity: 0; transparent: true; depthWrite: false');
       hitbox.addEventListener('click',()=>{if(this.nearbyApar()===point)this.pickupApar();});
       $('authored').appendChild(hitbox);
-      return {point,angle,hitbox};
+      const sign=document.createElement('a-plane');
+      sign.setAttribute('position',point.x+' '+(point.y+1.65)+' '+point.z);
+      sign.setAttribute('rotation','0 '+angle*180/Math.PI+' 0');
+      sign.setAttribute('width',.52);sign.setAttribute('height',.2);
+      sign.setAttribute('material','shader: flat; color: #bc1522');
+      sign.setAttribute('visible',false);
+      $('authored').appendChild(sign);
+      this.text(sign,'APAR',0,0,.005,2.6,'#ffffff');
+      return {point,angle,hitbox,sign};
     });
     this.aparWorld.setAttribute('position',`${APAR.x} .75 ${APAR.z}`);
     this.aparHitbox.setAttribute('position',`${APAR.x} 1.03 ${APAR.z}`);
@@ -247,7 +255,7 @@ AFRAME.registerComponent('rescue-game',{
       bracket.position.set(0,.24,-.10);
       parent.add(bracket);
     };
-    this.aparWorld.addEventListener('model-loaded',({detail:{model}})=>{
+    const installApar=model=>{
       mountBracket(this.aparWorld.object3D);
       for(const station of this.aparStations){
         const {point,angle}=station;
@@ -263,6 +271,21 @@ AFRAME.registerComponent('rescue-game',{
       this.heldDesktop.setObject3D('mesh',model.clone());
       this.prepareHeldApar();
       this.updateAparUI();
+    };
+    this.aparWorld.addEventListener('model-loaded',e=>installApar(e.detail.model),{once:true});
+    this.aparWorld.addEventListener('model-error',()=>{
+      const model=new T.Group();
+      const red=new T.MeshBasicMaterial({color:0xd62020});
+      const black=new T.MeshBasicMaterial({color:0x252525});
+      const tank=new T.Mesh(new T.CylinderGeometry(.095,.095,.46,16),red);
+      tank.position.y=.23;
+      const valve=new T.Mesh(new T.CylinderGeometry(.035,.035,.08,12),black);
+      valve.position.y=.5;
+      const handle=new T.Mesh(new T.BoxGeometry(.22,.04,.05),black);
+      handle.position.y=.55;
+      model.add(tank,valve,handle);
+      this.aparWorld.setObject3D('mesh',model);
+      installApar(model);
     },{once:true});
     this.aparWorld.setAttribute('gltf-model','url(assets/models/apar.glb)');
   },
@@ -317,7 +340,8 @@ AFRAME.registerComponent('rescue-game',{
     const canPickUp=!held||this.state.aparCharge<=0;
     const stocked=!this.scenario&&canPickUp;this.aparWorld.setAttribute('visible',stocked);this.aparHitbox.setAttribute('visible',stocked);
     this.aparWorld.classList.toggle('interactive',stocked);this.aparHitbox.classList.toggle('interactive',stocked);
-    for(const {prop,hitbox} of this.aparStations){
+    for(const {prop,hitbox,sign} of this.aparStations){
+      sign.setAttribute('visible',this.el.is('vr-mode')&&this.scenario?.level===3&&active&&canPickUp);
       if(prop)prop.visible=this.scenario?.level>=2&&this.state.phase!=='ready';
       hitbox.classList.toggle('interactive',this.scenario?.level===3&&active&&canPickUp);
     }
@@ -888,6 +912,9 @@ AFRAME.registerComponent('rescue-game',{
         ...(legendOnly?[this.scenario.roomLabel,this.controlLegend(true)]:[$('intro-route').textContent,'Stik kiri untuk berjalan, stik kanan untuk berputar.']));
     }else if(playing&&legendOnly){
       lines.push(this.controlLegend(true));
+      if(this.canPickUpApar)lines.push('Tekan Grip untuk mengambil APAR di sini.');
+      else if(this.state.aparHeld&&this.state.aparCharge>0)lines.push('Bidik dasar api dengan tangan kanan.');
+      else lines.push('Cari tanda APAR merah di dinding koridor.');
     }else if(playing){
       lines.push(this.objective());
       if(performance.now()<=this.captionUntil)lines.push('Nara: '+this.currentHint);
@@ -939,6 +966,11 @@ AFRAME.registerComponent('rescue-game',{
     if(this.incident)this.incident.root.visible=this.effectGroup.visible;
     const inVR=this.el.is('vr-mode');
     const sources=inVR?this.el.renderer.xr.getSession()?.inputSources:null;
+    // Read squeeze directly when the controller driver omits gripdown.
+    const gripPressed=Array.from(sources||[]).some(({gamepad})=>
+      gamepad?.mapping==='xr-standard'&&gamepad.buttons[1]?.pressed);
+    if(active&&gripPressed&&!this.xrGripPressed)this.pickupApar();
+    this.xrGripPressed=gripPressed;
     const triggerPressed=rightTriggerPressed(sources);
     if(inVR&&triggerPressed!==Boolean(this.xrTriggerPressed))this.setSpraying(triggerPressed,true);
     this.xrTriggerPressed=triggerPressed;
