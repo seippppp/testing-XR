@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {rightTriggerPressed,thumbstick} from './controller-walk.mjs';
+import {controllerTurn,rightTriggerPressed,thumbstick} from './controller-walk.mjs';
 
 test('only the right XR trigger sprays, independently of right stick turn and click',()=>{
   const buttons=Array.from({length:4},()=>({pressed:false}));
@@ -456,6 +456,17 @@ test('Nara keeps two metres of clearance while approached on both guided levels'
       const gap=Math.hypot(dx,dz);
       assert.ok(gap>=2-1e-6);
       player={...player,x:player.x+.09*dx/gap,z:player.z+.09*dz/gap};
+    }
+  }
+});
+
+test('right stick yaw is linear outside the dead zone and independent of refresh rate',()=>{
+  for(const x of [-.15,0,.15])assert.equal(controllerTurn(x,1/90),0);
+  for(const hz of [72,90,120]){
+    for(const [x,yaw] of [[1,-Math.PI/2],[-1,Math.PI/2],[.575,-Math.PI/4]]){
+      let angle=0;
+      for(let i=0;i<hz;i++)angle+=controllerTurn(x,1/hz);
+      assert.ok(Math.abs(angle-yaw)<1e-10);
     }
   }
 });

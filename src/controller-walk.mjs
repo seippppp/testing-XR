@@ -18,6 +18,13 @@ export function rightTriggerPressed(sources){
   }
   return false;
 }
+// Yaw in radians, up to 90 degrees per second at full deflection.
+export function controllerTurn(x,dt){
+  const deadZone=.15;
+  if(Math.abs(x)<=deadZone)return 0;
+  const speed=(Math.min(1,Math.abs(x))-deadZone)/(1-deadZone);
+  return -Math.sign(x)*speed*(Math.PI/2)*dt;
+}
 export function controllerStep(position,stick,heading,dt,move){
   const length=Math.hypot(stick.x,stick.y);
   if(length<=.15)return position;

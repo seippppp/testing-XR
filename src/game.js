@@ -10,7 +10,7 @@ import {NaraGuide} from './nara-guide.js';
 import {Incident,buildingFireSites,plumes,setPlumeStrength,markFireSites,weatherBuilding} from './fire-incident.js';
 import {IncidentAudio} from './incident-audio.js';
 import {APAR_HINTS,nextNaraReply} from './nara-lines.js';
-import {controllerStep,rightTriggerPressed,thumbstick} from './controller-walk.mjs';
+import {controllerStep,controllerTurn,rightTriggerPressed,thumbstick} from './controller-walk.mjs';
 import {levels,floorNumber} from './floor-navigation.mjs';
 import {scannedSurface, mapSurface, matteBuildingSurfaces, setDaylight} from './scene-surfaces.js';
 import {labFurniture} from './lab-furniture.js';
@@ -737,7 +737,7 @@ AFRAME.registerComponent('rescue-game',{
     const goal=this.guideGoal();
     if(goal)this.showGuide(goal);
   },
-  snapTurn(angle){const before=this.position();this.rig.object3D.rotation.y+=angle;const after=this.position();this.rig.object3D.position.x+=before.x-after.x;this.rig.object3D.position.z+=before.z-after.z;},
+  turnAroundHead(angle){const before=this.position();this.rig.object3D.rotation.y+=angle;const after=this.position();this.rig.object3D.position.x+=before.x-after.x;this.rig.object3D.position.z+=before.z-after.z;},
   async action(action){
     if(action==='vr'){
       if(!navigator.xr){$('load-error').textContent='WebXR tidak tersedia di browser ini. Kamu tetap bisa bermain dengan keyboard atau layar sentuh.';return;}
@@ -761,7 +761,7 @@ AFRAME.registerComponent('rescue-game',{
       else this.say(this.scenario?this.missionHint():this.upperDrill?'Ikuti koridor ke barat. Di simpang belok kanan, lalu masuk tangga di kiri untuk turun.':'Alarm latihan berbunyi. Buka pintu kelas, tinggalkan barang, dan perhatikan jalur yang tersedia.');
     }else if(action==='restart'){
       this.damageBorder.reset();
-      this.setSpraying(false);this.state=createState();this.incident?.reset();this.powder.clear();this.warnedCollapse=false;this.turnHeld=false;this.resetStart();this.clearScenarioFires();this.guide.hide();this.doorAngle=0;this.effectTime=0;this.sprayTime=0;this.keys.clear();this.say('Saya Nara, karakter virtual untuk latihan ini. Tekan Mulai untuk memulai sesi baru.');
+      this.setSpraying(false);this.state=createState();this.incident?.reset();this.powder.clear();this.warnedCollapse=false;this.resetStart();this.clearScenarioFires();this.guide.hide();this.doorAngle=0;this.effectTime=0;this.sprayTime=0;this.keys.clear();this.say('Saya Nara, karakter virtual untuk latihan ini. Tekan Mulai untuk memulai sesi baru.');
       const look=this.eyes.components['look-controls'];if(look){look.yawObject.rotation.y=0;look.pitchObject.rotation.x=0;}this.eyes.object3D.rotation.set(0,0,0);
     }else if(action==='pause'){
       if(this.state.phase==='playing')this.state.phase='paused';else if(this.state.phase==='paused')this.state.phase='playing';else return;this.keys.clear();this.setSpraying(false);
@@ -947,9 +947,8 @@ AFRAME.registerComponent('rescue-game',{
       const camera=this.el.camera;
       camera.getWorldDirection(this.heading);this.heading.y=0;this.heading.normalize();
       if(inVR){
-        const look=thumbstick(sources,'right').x;
-        if(Math.abs(look)<.35)this.turnHeld=false;
-        if(!this.turnHeld&&Math.abs(look)>.75){this.snapTurn(-Math.sign(look)*Math.PI/6);this.turnHeld=true;}
+        const turn=controllerTurn(thumbstick(sources,'right').x,dt);
+        if(turn)this.turnAroundHead(turn);
         camera.getWorldDirection(this.heading);this.heading.y=0;this.heading.normalize();
         const pos=this.position(),next=controllerStep(pos,thumbstick(sources,'left'),this.heading,dt,this.move);
         if(next!==pos)this.placePlayer(next);

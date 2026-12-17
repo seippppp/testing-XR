@@ -18,7 +18,7 @@ Tekstur teraso, kayu, plester, rumput, dan panorama cahaya disimpan di `assets/s
 
 - Pilih Masuk VR atau tombol VR A-Frame. Browser yang tidak mendukung immersive-vr tetap dapat menggunakan mode layar.
 - Mulai/Jeda/Lanjut/Bantu/Ulang/Audio tersedia di panel dalam scene, tidak memerlukan DOM overlay.
-- Gerakkan stik kiri untuk berjalan dan stik kanan ke samping untuk snap turn 30 derajat. A/X memberi bantuan, B/Y menjeda.
+- Gerakkan stik kiri untuk berjalan. Tahan stik kanan ke kiri atau kanan untuk berputar. Semakin jauh stik dimiringkan, semakin cepat putarannya. A/X memberi bantuan, B/Y menjeda.
 - Arahkan laser ke APAR dan tekan trigger untuk mengambilnya. Saat APAR di tangan, arahkan controller kanan ke api dan tahan trigger kanan untuk menyemprot.
 - Semua model dipertahankan pada skala lingkungan, bukan skala miniatur. Posisi rig berada di lantai; pose kepala berasal dari headset.
 
